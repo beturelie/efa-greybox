@@ -1,0 +1,84 @@
+{
+  "name": "EFA_Greybox",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Shared": {
+        "$path": "src/shared"
+      }
+    },
+    "ServerStorage": {
+      "Builders": {
+        "$path": "src/builders"
+      },
+      "CustomBlocks": {
+        "$className": "Folder"
+      }
+    },
+    "ServerScriptService": {
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "$properties": {
+        "CameraMode": "LockFirstPerson",
+        "CameraMaxZoomDistance": 0.5,
+        "CharacterUseJumpPower": true,
+        "CharacterJumpPower": 38.9,
+        "CharacterWalkSpeed": 18,
+        "AutoJumpEnabled": false,
+        "EnableMouseLockOption": false
+      },
+      "StarterPlayerScripts": {
+        "Client": {
+          "$path": "src/client"
+        },
+        "RbxCharacterSounds": {
+          "$path": "src/sounds/RbxCharacterSounds.client.luau"
+        }
+      },
+      "StarterCharacterScripts": {
+        "Health": {
+          "$path": "src/character/Health.server.luau"
+        }
+      }
+    },
+    "Workspace": {
+      "$properties": {
+        "Gravity": 108,
+        "FallenPartsDestroyHeight": -50000
+      },
+      "EFA_Greybox": {
+        "$className": "Folder",
+        "BuildSite": {
+          "$path": "src/buildsite/BuildSite.model.json"
+        }
+      }
+    },
+    "Lighting": {
+      "$properties": {
+        "Ambient": [
+          0.42,
+          0.42,
+          0.45
+        ],
+        "OutdoorAmbient": [
+          0.55,
+          0.55,
+          0.58
+        ],
+        "Brightness": 2.5,
+        "ClockTime": 14.5,
+        "GeographicLatitude": 35,
+        "GlobalShadows": true,
+        "EnvironmentDiffuseScale": 0.6,
+        "EnvironmentSpecularScale": 0.3,
+        "ShadowSoftness": 0.3
+      },
+      "Sky": {
+        "$className": "Sky"
+      }
+    }
+  }
+}
