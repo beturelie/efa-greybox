@@ -26,6 +26,12 @@ local function ensure(id: string)
 	for _ = 1, 5 do
 		local s = Instance.new("Sound")
 		s.SoundId = id
+		-- 去掉尖锐的高频（Lydia：Roblox 自带的叮、咔哒太刺耳），声音变圆、变闷一点
+		local eq = Instance.new("EqualizerSoundEffect")
+		eq.HighGain = -22
+		eq.MidGain = -5
+		eq.LowGain = 3
+		eq.Parent = s
 		s.Parent = SoundService
 		table.insert(list, s)
 	end
@@ -176,7 +182,7 @@ function Sfx.denied()
 end
 
 function Sfx.tick(urgency: number)
-	play(CLICK, 0.25 + 0.25 * urgency, 0.9 + 0.6 * urgency)
+	play(CLICK, 0.05 + 0.06 * urgency, 0.6 + 0.3 * urgency)
 end
 
 function Sfx.knock()

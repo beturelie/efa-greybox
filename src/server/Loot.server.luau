@@ -29,6 +29,7 @@ local feedbackRemote = remote("EFA_Feedback")
 local diedRemote = remote("EFA_Died") -- 客户端：掉进必死坑
 local regenRemote = remote("EFA_Regenerate") -- 面板：重新生成地图
 local interactRemote = remote("EFA_Interact") -- 按 E：机关按钮 / 拉杆
+local equipRemote = remote("EFA_EquipBackpack") -- 长按 E：穿上背包
 local exitConfigRemote = remote("EFA_ExitConfig") -- 面板：改机关数值
 exitConfigRemote.OnServerEvent:Connect(function(_plr, key, v)
 	if (key == "LeverTime" or key == "DeliveryNeed") and typeof(v) == "number" then
@@ -47,12 +48,16 @@ local lootFolder = Instance.new("Folder")
 lootFolder.Name = "EFA_Loot"
 lootFolder.Parent = workspace
 
-type Item = { id: string, name: string, value: number, challenge: number? } -- challenge = 交付机关刷出来的（不能交到撤离点）
+type Item = { id: string, name: string, value: number, challenge: number?, backpack: number? } -- challenge = 交付机关刷出来的（不能交到撤离点）
 local inventories: { [Player]: { Item } } = {}
 
 local itemById: { [string]: any } = {}
 for _, it in Config.Items do
 	itemById[it.id] = it
+end
+
+local function carryLimit(plr: Player): number
+	return R.CarryLimit + ((plr:GetAttribute("Backpack") :: number?) or 0)
 end
 
 local function syncInventory(plr: Player)
@@ -171,12 +176,83 @@ local function fillArea(points: { any }, forShift: number)
 		local pool = pt.high and high or any
 		local def = pool[math.random(1, #pool)]
 		-- 同一种东西价值上下浮动 20%
-		local value = math.floor(def.value * (0.8 + math.random() * 0.4) + 0.5)
+		local value = math.floor(def.value * (0.8 + math.random() * 0.4) * (1 + R.ValuePerShift * (forShift - 1)) + 0.5)
 		if pt.high then
 			value = math.max(value, R.HighValueMin)
 		end
 		spawnLoot(def, value, pt.pos)
 	end
+end
+
+-- 背包：长得像个小书包（方块 + 背带），颜色 = 档位
+local function spawnBackpack(tier: number, pos: Vector3): BasePart
+	local bt = Config.Backpacks[tier]
+	local part = Instance.new("Part")
+	part.Name = "Loot"
+	part.Size = Vector3.new(1.8, 2.2, 1.1)
+	part.Color = bt.color
+	part.Material = Enum.Material.Fabric
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanTouch = false
+	part.CanQuery = true
+	part.CFrame = CFrame.new(pos + Vector3.new(0, 1.4, 0)) * CFrame.Angles(0, math.rad(math.random(0, 359)), 0)
+	part:SetAttribute("ItemId", "backpack")
+	part:SetAttribute("ItemName", bt.name)
+	part:SetAttribute("Value", 0)
+	part:SetAttribute("Backpack", tier)
+	part:SetAttribute("Tier", math.min(tier, 4))
+	local pocket = Instance.new("Part")
+	pocket.Name = "Pocket"
+	pocket.Size = Vector3.new(1.3, 0.9, 0.35)
+	pocket.Color = bt.color:Lerp(Color3.new(0, 0, 0), 0.25)
+	pocket.Material = Enum.Material.Fabric
+	pocket.Anchored = true
+	pocket.CanCollide = false
+	pocket.CanQuery = false
+	pocket.CFrame = part.CFrame * CFrame.new(0, -0.4, -0.7)
+	pocket.Parent = part
+	local box = Instance.new("SelectionBox")
+	box.Adornee = part
+	box.Color3 = bt.color
+	box.LineThickness = 0.05
+	box.SurfaceTransparency = 1
+	box.Parent = part
+	local gui = Instance.new("BillboardGui")
+	gui.Size = UDim2.fromOffset(180, 26)
+	gui.StudsOffset = Vector3.new(0, 2.2, 0)
+	gui.LightInfluence = 0
+	gui.MaxDistance = 70
+	gui.Parent = part
+	local t = Instance.new("TextLabel")
+	t.BackgroundTransparency = 1
+	t.Size = UDim2.fromScale(1, 1)
+	t.Font = Enum.Font.GothamBold
+	t.TextSize = 20
+	t.TextColor3 = bt.color
+	t.TextStrokeTransparency = 0.2
+	t.Text = string.format("%s（+%d 格）", bt.name, tier)
+	t.Parent = gui
+	part.Parent = lootFolder
+	return part
+end
+
+local function rollBackpackTier(forShift: number): number
+	local total, list = 0, {}
+	for i, bt in Config.Backpacks do
+		if (bt.minShift or 1) <= forShift then
+			total += bt.weight
+			table.insert(list, i)
+		end
+	end
+	local r = math.random() * total
+	for _, i in list do
+		r -= Config.Backpacks[i].weight
+		if r <= 0 then
+			return i
+		end
+	end
+	return 1
 end
 
 -- 交付点范围（由地图生成结果决定）
@@ -211,6 +287,23 @@ local function activate(result: Dungeon.Result, newShift: number, reason: string
 	for _, room in result.rooms do
 		fillArea(room.loot, shift)
 	end
+	-- 第 5 班起：随机挑几个物资换成背包（不放在起点）
+	if shift >= Config.BackpackFromShift then
+		local spots = {}
+		for _, part in lootFolder:GetChildren() do
+			if part:IsA("BasePart") then
+				table.insert(spots, part)
+			end
+		end
+		shuffle(spots)
+		local n = math.random(Config.BackpackPerMap[1], Config.BackpackPerMap[2])
+		for i = 1, math.min(n, #spots) do
+			local p = spots[i]
+			local pos = p.Position - Vector3.new(0, p.Size.Y / 2 + 0.3, 0)
+			p:Destroy()
+			spawnBackpack(rollBackpackTier(shift), pos)
+		end
+	end
 	for _, plr in Players:GetPlayers() do
 		inventories[plr] = {}
 		syncInventory(plr)
@@ -240,6 +333,7 @@ local function activate(result: Dungeon.Result, newShift: number, reason: string
 	roundInfo:SetAttribute("Quota", R.Quota + R.QuotaPerShift * (shift - 1))
 	roundInfo:SetAttribute("Phase", "playing")
 	roundInfo:SetAttribute("EndsAt", workspace:GetServerTimeNow() + R.Duration + R.DurationPerRoom * math.max(0, nRooms - 2))
+	roundInfo:SetAttribute("Theme", shift >= 10 and "dream" or (shift >= 5 and "night" or "day"))
 	roundInfo:SetAttribute("MapId", mapCount) -- 最后设：客户端看到它变了，就知道上面这些都已更新
 	print(string.format("[EFA] 第 %d 班（地面高度 %d），%d 个房间：%s", shift, floorY, nRooms, result.summary))
 end
@@ -263,25 +357,17 @@ local function openSlide()
 	if not cur then
 		return
 	end
+	-- v9：不坐滑梯了。达标后，起点和已经解开的额外撤离点的交付区变成蓝色的撤离点，走进去就传送到下一层
 	roundInfo:SetAttribute("Phase", "slide")
 	for plr in inventories do
 		inventories[plr] = {}
 		syncInventory(plr)
 	end
 	lootFolder:ClearAllChildren()
-	local nf = Dungeon.build(shift + 1, floorY - Slide.Drop)
-	Dungeon.buildSlide(nf.folder, cur.startOrigin, cur.leaveCorner)
-	nextFloor = nf
-	local hatch = cur.folder:FindFirstChild("SlideHatch", true)
-	if hatch then
-		for _, part in hatch:GetDescendants() do
-			if part:IsA("BasePart") then
-				part.CanCollide = false
-				part.CanQuery = false
-				part.Color = Color3.fromRGB(60, 230, 120)
-				part.Material = Enum.Material.Neon
-				part.Transparency = 0.6
-			end
+	nextFloor = Dungeon.build(shift + 1, floorY - Slide.Drop)
+	for _, d in cur.folder:GetDescendants() do
+		if d:IsA("BasePart") and (d.Name == "DepositPad" or d.Name == "DepositBeam") then
+			d.Color = Color3.fromRGB(70, 150, 255)
 		end
 	end
 end
@@ -691,7 +777,7 @@ pickupRemote.OnServerEvent:Connect(function(plr, part)
 		return
 	end
 	local inv = inventories[plr]
-	if not inv or #inv >= R.CarryLimit then
+	if not inv or #inv >= carryLimit(plr) then
 		feedbackRemote:FireClient(plr, "full")
 		return
 	end
@@ -705,6 +791,7 @@ pickupRemote.OnServerEvent:Connect(function(plr, part)
 		name = part:GetAttribute("ItemName") :: string,
 		value = part:GetAttribute("Value") :: number,
 		challenge = part:GetAttribute("Challenge") :: number?,
+		backpack = part:GetAttribute("Backpack") :: number?,
 	}
 	part:Destroy()
 	table.insert(inv, item)
@@ -724,7 +811,10 @@ dropRemote.OnServerEvent:Connect(function(plr, slot)
 	local item = table.remove(inv, slot) :: Item
 	syncInventory(plr)
 	local def = itemById[item.id]
-	if def then
+	if item.backpack then
+		local look = root.CFrame.LookVector
+		spawnBackpack(item.backpack, root.Position + Vector3.new(look.X, 0, look.Z).Unit * 3 - Vector3.new(0, 3, 0))
+	elseif def then
 		local look = root.CFrame.LookVector
 		local from = root.Position + Vector3.new(look.X, 0, look.Z).Unit * 3
 		local params = RaycastParams.new()
@@ -737,6 +827,32 @@ dropRemote.OnServerEvent:Connect(function(plr, slot)
 		end
 	end
 	feedbackRemote:FireClient(plr, "drop", item.name, item.value)
+end)
+
+equipRemote.OnServerEvent:Connect(function(plr, slot)
+	local inv = inventories[plr]
+	if not inv or typeof(slot) ~= "number" or not inv[slot] or not inv[slot].backpack then
+		return
+	end
+	local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local item = table.remove(inv, slot) :: Item
+	local old = plr:GetAttribute("Backpack") :: number?
+	if old and old > 0 and root then
+		-- 不能叠穿：旧的丢在脚边
+		local look = root.CFrame.LookVector
+		spawnBackpack(old, root.Position + Vector3.new(look.X, 0, look.Z).Unit * 3 - Vector3.new(0, 3, 0))
+	end
+	plr:SetAttribute("Backpack", item.backpack)
+	-- 格子变少了（换了个小的）：多出来的东西丢在地上
+	while #inv > carryLimit(plr) do
+		local extra = table.remove(inv) :: Item
+		local def = itemById[extra.id]
+		if def and root then
+			spawnLoot(def, extra.value, root.Position - Vector3.new(0, 3, 0))
+		end
+	end
+	syncInventory(plr)
+	feedbackRemote:FireClient(plr, "equip", item.name, item.backpack)
 end)
 
 restartRemote.OnServerEvent:Connect(function()
@@ -855,7 +971,7 @@ RunService.Heartbeat:Connect(function(dt)
 				local sum, n = 0, 0
 				for i = #inv, 1, -1 do
 					local it = inv[i]
-					if not it.challenge then -- 机关刷出来的东西不能交到撤离点
+					if not it.challenge and not it.backpack then -- 机关刷出来的东西、背包都不交
 						sum += it.value
 						n += 1
 						table.remove(inv, i)
@@ -894,17 +1010,27 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 		end
 	elseif phase == "slide" then
-		-- 有人从滑梯滑到了下一层的起点房间：下一班开始，上一层删掉
+		-- 有人走进撤离点：下一班开始，所有人传送到下一层的起点，上一层删掉
 		local nf = nextFloor
 		if nf then
 			for _, plr in Players:GetPlayers() do
 				local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if root and inBox(root.Position, nf.startLo, nf.startHi) then
+				if root and inAnyDeposit(root.Position) then
 					local old = current
 					nextFloor = nil
-					activate(nf, shift + 1, string.format("第 %d 班开始：房间更多，指标更高", shift + 1), true)
+					activate(nf, shift + 1, string.format("第 %d 班开始", shift + 1), true)
+					for _, p2 in Players:GetPlayers() do
+						local r2 = p2.Character and p2.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+						if r2 then
+							r2.AssemblyLinearVelocity = Vector3.zero
+							p2.Character:PivotTo(CFrame.new(nf.spawn + Vector3.new(0, 4, 0)))
+						end
+					end
+					feedbackRemote:FireAllClients("extracted")
 					if old then
-						old.folder:Destroy()
+						task.delay(0.5, function()
+							old.folder:Destroy()
+						end)
 					end
 					break
 				end

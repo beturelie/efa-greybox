@@ -401,7 +401,7 @@ do
 		shapes = shapes,
 		beams = beams,
 		pits = {
-			{ x0 = 46, x1 = 74, z0 = 50, z1 = 74, depth = 14, kind = "spring", pad = { x0 = 46, x1 = 52, z0 = 50, z1 = 56 } },
+			{ x0 = 46, x1 = 74, z0 = 50, z1 = 74, depth = 14, kind = "spring", pad = { x0 = 46, x1 = 52, z0 = 50, z1 = 56 }, fixedDepth = true },
 		},
 		seesaws = {},
 		loot = {
@@ -564,7 +564,7 @@ end
 -- 拉满 4 个，大门打开。至少一跳是极限跳（L2 → L4 平跳 29）。
 do
 	local r = exitBlock("ExitLever", "拉杆撤离点", "lever")
-	r.pits = { { x0 = 20, x1 = 140, z0 = 40, z1 = 116, depth = 22, kind = "climb", seed = 3 } }
+	r.pits = { { x0 = 20, x1 = 140, z0 = 40, z1 = 116, depth = 22, kind = "climb", seed = 3, fixedDepth = true } }
 	local b = r.blocks
 	-- 坑里的隔墙（从坑底一直到坑沿上 20，挡视线）
 	table.insert(b, B("Divider1", "Wall", 75, 77, -22, 20, 50, 100))
@@ -629,8 +629,113 @@ do
 	table.insert(r.labels, T(80, 9, 12, "交付机关", "按 E 开始：把指定的物资全部交到交付台"))
 	Rooms.ExitDelivery = r
 end
+---------------------------------------------------------------------------
+-- 积木块 C「风之工厂」176×176，高 64（第 5 班起出现，难）
+--   南边是一条长走廊，往北分三个区：
+--   西：侧风沟——紫雾坑上的小平台（3×3、2×2），整片区域有往东吹的风，跳的时候要往西（逆风）瞄。
+--        东边远处有一根高柱子，只有顺风才跳得到（物资）。
+--   东：上升气流——节拍平台（两组轮流出现，消失前闪）爬到 12 高，走进气流柱被托到 40 高，在空中拐到高台上。
+--   北：缩小平台——紫雾坑上一串平台，站上去就开始缩，2 秒缩没；中间几跳接近极限。
+-- 跳跃距离按 Lydia 量的：平台挪动格数（中心距）平跳 29 极限，普通 22~25。
+---------------------------------------------------------------------------
+do
+	local blocks, labels, loot = {}, {}, {}
+	local function P2(name: string, x: number, z: number, top: number, w: number?, attrs: { [string]: any }?)
+		local h = (w or 2) / 2
+		return P(name, x - h, x + h, top, z - h, z + h, attrs)
+	end
+	local walls = {
+		-- 南走廊北墙（三个口）
+		Wl(0, 20, 16, 18),
+		Wl(32, 140, 16, 18),
+		Wl(152, 176, 16, 18),
+		-- 西区和东区之间
+		Wl(86, 88, 18, 100),
+		-- 北区南墙（两个口）
+		Wl(0, 6, 100, 102),
+		Wl(18, 160, 100, 102),
+		Wl(172, 176, 100, 102),
+	}
+	-- 西：侧风沟
+	local WIND = 9 -- 往东吹，每秒推几格
+	table.insert(blocks, B("SideWind", "Wind", 6, 80, -18, 30, 30, 90, { WindX = WIND, WindY = 0, WindZ = 0 }))
+	table.insert(blocks, B("FanWall", "Wall", 2, 6, 2, 26, 40, 80, { Fan = true }))
+	table.insert(blocks, P2("WindA", 30, 40, 2, 3))
+	table.insert(blocks, P2("WindB", 20, 57, 4, 3)) -- 逆风斜跳
+	table.insert(blocks, P2("WindC", 36, 72, 6, 2)) -- 2×2
+	table.insert(blocks, P2("WindD", 24, 84, 6, 2)) -- 再逆风一跳到北边沿
+	table.insert(blocks, B("WindTower", "Platform", 62, 66, -18, 9, 60, 64)) -- 从 WindC 顺风跳，中心距约 30，没有风跳不到
+	table.insert(loot, L(64, 9, 62, true))
+	table.insert(loot, L(30, 2, 40))
+	table.insert(labels, T(43, 14, 24, "侧风沟", "风往东吹：往西瞄着跳"))
+	-- 东：节拍平台 + 上升气流
+	local function beat(name: string, x: number, z: number, top: number, g: number)
+		table.insert(blocks, P2(name, x, z, top, 3, { BeatGroup = g, BeatGroups = 2, BeatPeriod = 1.6 }))
+	end
+	beat("Beat1", 98, 30, 3, 0)
+	beat("Beat2", 108, 46, 6, 1)
+	beat("Beat3", 98, 60, 9, 0)
+	beat("Beat4", 110, 70, 12, 1)
+	table.insert(blocks, P2("UpLedge", 120, 66, 12, 4))
+	table.insert(blocks, B("Updraft", "Wind", 126, 138, 12, 44, 53, 65, { WindX = 0, WindY = 28, WindZ = 0 }))
+	table.insert(blocks, B("UpFan", "Wall", 126, 138, 0, 1, 53, 65, { Fan = true, FanUp = true }))
+	table.insert(blocks, P("HighW", 98, 110, 36, 82, 96))
+	table.insert(blocks, P("HighE", 160, 174, 30, 70, 84))
+	table.insert(loot, L(104, 36, 89, true))
+	table.insert(loot, L(167, 30, 77, true))
+	table.insert(loot, L(120, 12, 66))
+	table.insert(labels, T(130, 18, 30, "上升气流", "踩着节拍上去，走进气流柱，在空中拐到高台"))
+	-- 北：缩小平台
+	local SH = { Shrink = true }
+	table.insert(blocks, P2("Shrink1", 30, 130, 2, 3, SH))
+	table.insert(blocks, P2("Shrink2", 52, 141, 4, 3, SH))
+	table.insert(blocks, P2("Shrink3", 75, 128, 6, 3, SH))
+	table.insert(blocks, P2("Rest", 86, 158, 6, 2)) -- 唯一不会缩的小落脚点
+	table.insert(blocks, P2("Shrink4", 99, 140, 8, 3, SH)) -- 中心距约 26（接近极限）
+	table.insert(blocks, P2("Shrink5", 121, 151, 8, 3, SH))
+	table.insert(blocks, P2("Shrink6", 141, 137, 10, 3, SH))
+	table.insert(blocks, P("NEnd", 156, 174, 12, 126, 146))
+	table.insert(loot, L(165, 12, 136, true))
+	table.insert(loot, L(86, 6, 158))
+	table.insert(loot, L(10, 0, 172))
+	table.insert(labels, T(88, 16, 112, "缩小平台", "站上去就开始缩：别停"))
+	-- 走廊
+	table.insert(loot, L(40, 0, 8))
+	table.insert(loot, L(150, 0, 8))
+	table.insert(labels, T(88, 10, 8, "风之工厂（难）", "西：侧风　东：上升气流　北：缩小平台"))
+
+	Rooms.BlockC = {
+		id = "BlockC",
+		name = "风之工厂",
+		W = 176,
+		D = 176,
+		H = 64,
+		weight = 5,
+		highValue = true,
+		minShift = 5,
+		style = "factory",
+		connectors = {
+			{ id = "C 南门", type = "door", face = "S", c = 88, y = 0 },
+			{ id = "C 西门", type = "door", face = "W", c = 140, y = 0 },
+			{ id = "C 东门", type = "door", face = "E", c = 40, y = 0 },
+			{ id = "C 北管道", type = "vent", face = "N", c = 88, y = 0 },
+		},
+		walls = walls,
+		blocks = blocks,
+		shapes = {},
+		beams = {},
+		pits = {
+			{ x0 = 6, x1 = 80, z0 = 30, z1 = 90, depth = 18, kind = "spring", pad = { x0 = 6, x1 = 12, z0 = 84, z1 = 90 }, fixedDepth = true },
+			{ x0 = 20, x1 = 156, z0 = 110, z1 = 170, depth = 20, kind = "climb", fixedDepth = true },
+		},
+		seesaws = {},
+		loot = loot,
+		labels = labels,
+	}
+end
+
 Rooms.Exits = { Rooms.ExitLever, Rooms.ExitDelivery }
 
-Rooms.Pool = { Rooms.BlockA, Rooms.BlockB }
+Rooms.Pool = { Rooms.BlockA, Rooms.BlockB, Rooms.BlockC }
 
 return Rooms

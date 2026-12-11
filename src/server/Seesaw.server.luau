@@ -102,7 +102,8 @@ end
 -- 箱子是否在木板 -Z 那头 10 格以内
 local function onHeavyEnd(r: Rig, p: Vector3): boolean
 	local l = r.pivot.CFrame:PointToObjectSpace(p)
-	return math.abs(l.X) <= r.width / 2 + 1 and l.Z >= -r.half - 1 and l.Z <= -r.half + 10
+	-- 放到大致靠近那一头就算（那一半木板的外侧 65%，左右各多 2 格）
+	return math.abs(l.X) <= r.width / 2 + 2 and l.Z >= -r.half - 3 and l.Z <= -r.half * 0.35
 end
 
 local function inZone(r: Rig, p: Vector3): boolean

@@ -141,14 +141,17 @@ Config.Health = {
 	RegenInterval = 1.2, -- 每隔多久回一格
 	AutoRegen = false, -- 积木地图：扣的血不会自己回，只能回撤离点的回血装置
 	HealCooldown = 60, -- 回血装置冷却（秒）
+	FallRegenDelay = 4, -- 摔伤后多久开始自己回血（秒）；紫雾掉的血不会回
+	FallRegenPerSec = 3, -- 摔伤每秒回多少血（只回摔掉的那部分）
 }
 
 -- 回合和物资（服务端用）
 Config.Round = {
-	Duration = 300, -- 一回合秒数（5 分钟，积木块变大了）
+	Duration = 600, -- 一回合秒数：固定 10 分钟，不随房间数加（Lydia：不要超过 10 分钟）
 	Quota = 200, -- 第 1 班的指标
 	QuotaPerShift = 100, -- 每过一班指标加多少
-	DurationPerRoom = 90, -- 房间超过 2 个时，每多一个积木块多给几秒
+	ValuePerShift = 0.1, -- 每往后一班，所有物资价值多 10%（时间不加，东西越来越值钱）
+	DurationPerRoom = 0, -- 房间超过 2 个时，每多一个积木块多给几秒
 	Lives = 3, -- 每班几条命
 	EndPause = 6, -- 回合结束后停多久再开下一回合
 	CarryLimit = 4,
@@ -221,6 +224,16 @@ Config.Sounds = {
 	{ key = "coin", name = "拿到金币", id = "", volume = 0.35 },
 }
 
+-- 背包（第 5 班起偶尔捡到，长按 E 穿上，不能叠穿；穿新的会把旧的丢在地上）
+Config.Backpacks = {
+	{ name = "白色背包", color = Color3.fromRGB(235, 235, 235), weight = 50 }, -- +1 格
+	{ name = "绿色背包", color = Color3.fromRGB(90, 225, 110), weight = 32 }, -- +2 格
+	{ name = "蓝色背包", color = Color3.fromRGB(80, 160, 255), weight = 18 }, -- +3 格
+	{ name = "金色背包", color = Color3.fromRGB(255, 200, 50), weight = 10, minShift = 10 }, -- +4 格，第 10 班起
+}
+Config.BackpackFromShift = 5
+Config.BackpackPerMap = { 1, 2 } -- 每张地图刷几个（最少、最多）
+
 -- 额外撤离点和机关（面板里能调）
 Config.Exits = {
 	LeverTime = 35, -- 拉杆机关：按按钮后平台浮上来多少秒
@@ -269,6 +282,9 @@ Config.Items = {
 	{ id = "plane", name = "遥控飞机", value = 150, minShift = 3, color = Color3.fromRGB(240, 80, 60), size = Vector3.new(3, 0.8, 2.6) },
 	{ id = "trophy", name = "金奖杯", value = 180, minShift = 4, color = Color3.fromRGB(255, 215, 0), size = Vector3.new(1.2, 2.4, 1.2) },
 	{ id = "console", name = "游戏机", value = 220, minShift = 4, color = Color3.fromRGB(50, 50, 60), size = Vector3.new(2, 0.6, 1.2) },
+	{ id = "globe", name = "水晶球", value = 280, minShift = 6, color = Color3.fromRGB(170, 220, 255), size = Vector3.new(1.6, 1.6, 1.6), ball = true },
+	{ id = "tv", name = "老电视", value = 340, minShift = 8, color = Color3.fromRGB(110, 90, 70), size = Vector3.new(2.4, 2, 2) },
+	{ id = "watch", name = "金怀表", value = 420, minShift = 10, color = Color3.fromRGB(255, 200, 60), size = Vector3.new(1, 0.4, 1) },
 }
 
 return Config

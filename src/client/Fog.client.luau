@@ -142,7 +142,7 @@ RunService.RenderStepped:Connect(function(dt)
 		if sendT >= 0.25 then
 			sendT = 0
 			if drainAcc > 0 then
-				fallRemote:FireServer(drainAcc)
+				fallRemote:FireServer(drainAcc, "fog")
 				drainAcc = 0
 			end
 		end

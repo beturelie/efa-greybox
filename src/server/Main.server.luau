@@ -10,13 +10,45 @@ workspace.Gravity = Config.Derived().Gravity
 local fallRemote = Instance.new("RemoteEvent")
 fallRemote.Name = "EFA_FallDamage"
 fallRemote.Parent = ReplicatedStorage
-fallRemote.OnServerEvent:Connect(function(plr, amount)
+-- 摔伤会慢慢回来，紫雾掉的血不会：记下「还能自己回的血」，停止受伤几秒后按速度回
+local fallPool: { [Player]: number } = {}
+local lastHurtAt: { [Player]: number } = {}
+fallRemote.OnServerEvent:Connect(function(plr, amount, kind)
 	if typeof(amount) ~= "number" or amount ~= amount then
 		return
 	end
 	local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
 	if hum then
-		hum:TakeDamage(math.clamp(amount, 0, 1000))
+		local dmg = math.min(math.clamp(amount, 0, 1000), hum.Health)
+		hum:TakeDamage(dmg)
+		lastHurtAt[plr] = os.clock()
+		if kind ~= "fog" then
+			fallPool[plr] = (fallPool[plr] or 0) + dmg
+		end
+	end
+end)
+game:GetService("Players").PlayerRemoving:Connect(function(plr)
+	fallPool[plr] = nil
+	lastHurtAt[plr] = nil
+end)
+task.spawn(function()
+	local H = Config.Health
+	while true do
+		local dt = task.wait(0.25)
+		for plr, pool in fallPool do
+			local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+			if not hum or hum.Health <= 0 then
+				fallPool[plr] = nil
+			elseif pool > 0 and os.clock() - (lastHurtAt[plr] or 0) >= H.FallRegenDelay then
+				local add = math.min(pool, H.FallRegenPerSec * dt, hum.MaxHealth - hum.Health)
+				if add <= 0 then
+					fallPool[plr] = nil
+				else
+					hum.Health += add
+					fallPool[plr] = pool - add
+				end
+			end
+		end
 	end
 end)
 

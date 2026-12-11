@@ -2,7 +2,7 @@
 -- 机关（本机运行，单人测试版）：
 --   旋转棍子：带 SpinPeriod 属性的模型绕 (SpinCenterX, SpinCenterZ) 旋转；碰到角色就把角色打飞
 --   闪烁消失平台：带 Crumble 属性。踩上去后越闪越快、滴答越来越急，1.6 秒后消失，3 秒后回来
---   记忆桥：MemoryReal = true 的平台每 5 秒亮绿 1.2 秒
+--   记忆桥：MemoryReal = true 的平台每 4 秒亮一下
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -13,8 +13,8 @@ local player = Players.LocalPlayer
 
 local CRUMBLE_TIME = 1.6
 local CRUMBLE_BACK = 3
-local MEMORY_EVERY = 10
-local MEMORY_SHOW = 1.6
+local MEMORY_EVERY = 4
+local MEMORY_SHOW = 1.2
 local MEMORY_BASE = Color3.fromRGB(205, 205, 210) -- 记忆桥平时统一浅灰
 local MEMORY_FLASH = Color3.fromRGB(255, 225, 0) -- 亮的时候：荧光黄
 
@@ -25,6 +25,15 @@ local crumbles: { [Model]: Crumble } = {}
 type Mem = { model: Model, parts: { BasePart }, colors: { Color3 } }
 local mems: { Mem } = {}
 local seen: { [Instance]: boolean } = {}
+-- v9 新机制
+type Wind = { model: Model, zone: BasePart, vec: Vector3 }
+local winds: { Wind } = {}
+type Beat = { model: Model, parts: { BasePart }, colors: { Color3 }, group: number, groups: number, period: number, solid: boolean? }
+local beats: { Beat } = {}
+type Shrink = { model: Model, parts: { { part: BasePart, size: Vector3 } }, state: string, t0: number }
+local shrinks: { [Model]: Shrink } = {}
+local SHRINK_TIME = 2 -- 站上去后几秒缩没
+local SHRINK_BACK = 3 -- 缩没以后几秒长回来
 
 local function partsOf(m: Model): { BasePart }
 	local out = {}
@@ -56,13 +65,59 @@ local function scan()
 			table.remove(mems, i)
 		end
 	end
+	for i = #winds, 1, -1 do
+		if not winds[i].model:IsDescendantOf(workspace) then
+			seen[winds[i].model] = nil
+			table.remove(winds, i)
+		end
+	end
+	for i = #beats, 1, -1 do
+		if not beats[i].model:IsDescendantOf(workspace) then
+			seen[beats[i].model] = nil
+			table.remove(beats, i)
+		end
+	end
+	for m in shrinks do
+		if not m:IsDescendantOf(workspace) then
+			shrinks[m] = nil
+			seen[m] = nil
+		end
+	end
 	local root = workspace:FindFirstChild("EFA_Greybox")
 	if not root then
 		return
 	end
 	for _, m in root:GetDescendants() do
 		if m:IsA("Model") and not seen[m] then
-			if m:GetAttribute("SpinPeriod") then
+			if typeof(m:GetAttribute("WindY")) == "number" then
+				seen[m] = true
+				local zone = m:FindFirstChildWhichIsA("BasePart")
+				if zone then
+					table.insert(winds, { model = m, zone = zone, vec = Vector3.new(m:GetAttribute("WindX") :: number, m:GetAttribute("WindY") :: number, m:GetAttribute("WindZ") :: number) })
+				end
+			elseif typeof(m:GetAttribute("BeatGroup")) == "number" then
+				seen[m] = true
+				local ps = partsOf(m)
+				local cs = {}
+				for i, p in ps do
+					cs[i] = p.Color
+				end
+				table.insert(beats, {
+					model = m,
+					parts = ps,
+					colors = cs,
+					group = m:GetAttribute("BeatGroup") :: number,
+					groups = (m:GetAttribute("BeatGroups") :: number?) or 2,
+					period = (m:GetAttribute("BeatPeriod") :: number?) or 1.6,
+				})
+			elseif m:GetAttribute("Shrink") then
+				seen[m] = true
+				local list = {}
+				for _, p in partsOf(m) do
+					table.insert(list, { part = p, size = p.Size })
+				end
+				shrinks[m] = { model = m, parts = list, state = "idle", t0 = 0 }
+			elseif m:GetAttribute("SpinPeriod") then
 				seen[m] = true
 				-- 转的中心：SpinCenterX/Z 属性；没有的话找模型里叫 SpinCenter 的零件（零件库里的转盘、旋转棍子用这个，拖到哪里都对）
 				local cx, cz = m:GetAttribute("SpinCenterX"), m:GetAttribute("SpinCenterZ")
@@ -115,6 +170,7 @@ local function segDist(p: Vector3, a: Vector3, b: Vector3): number
 end
 
 local spinStart = os.clock()
+local lastWindT: number? = nil
 RunService.RenderStepped:Connect(function()
 	local now = os.clock()
 	if now - lastScan > 1 then
@@ -211,6 +267,84 @@ RunService.RenderStepped:Connect(function()
 				p.CanQuery = true
 				p.Transparency = 0
 				p.Color = c.colors[i]
+			end
+		end
+	end
+
+	-- 风：只在空中推人（站在平台上不会被吹下去）。侧风直接挪位置；上升气流把往上的速度顶到 WindY
+	if hrp and hum then
+		local inAir = hum.FloorMaterial == Enum.Material.Air
+		local dt = math.min(now - (lastWindT or now), 0.05)
+		lastWindT = now
+		for _, w in winds do
+			local l = w.zone.CFrame:PointToObjectSpace(hrp.Position)
+			local h = w.zone.Size / 2
+			if math.abs(l.X) <= h.X and math.abs(l.Y) <= h.Y and math.abs(l.Z) <= h.Z then
+				if w.vec.Y > 0 then
+					local v = hrp.AssemblyLinearVelocity
+					if v.Y < w.vec.Y then
+						hrp.AssemblyLinearVelocity = Vector3.new(v.X, math.min(w.vec.Y, v.Y + 90 * dt), v.Z)
+					end
+					if not inAir then
+						hum:ChangeState(Enum.HumanoidStateType.Freefall)
+					end
+				elseif inAir then
+					hrp.CFrame += Vector3.new(w.vec.X, 0, w.vec.Z) * dt
+				end
+			end
+		end
+	end
+
+	-- 节拍平台：几组轮流出现（用服务器时间，大家看到的一样）；消失前 0.4 秒闪
+	for _, b in beats do
+		local cycle = b.period * b.groups
+		local ph = t % cycle
+		local active = math.floor(ph / b.period) == b.group
+		local left = b.period - (ph % b.period)
+		local warn = active and left < 0.4 and math.floor(left * 12) % 2 == 0
+		if active ~= b.solid then
+			b.solid = active
+			for _, p in b.parts do
+				p.CanCollide = active
+				p.CanQuery = active
+			end
+		end
+		for i, p in b.parts do
+			p.Transparency = active and (warn and 0.5 or 0) or 0.85
+			p.Color = active and b.colors[i] or Color3.fromRGB(120, 200, 255)
+		end
+	end
+
+	-- 缩小平台：站上去开始缩，SHRINK_TIME 秒缩没，过一会长回来
+	for m, c in shrinks do
+		if c.state == "idle" and floor == m then
+			c.state = "shrinking"
+			c.t0 = now
+		end
+		if c.state == "shrinking" then
+			local k = math.clamp((now - c.t0) / SHRINK_TIME, 0, 1)
+			local sc = 1 - k * 0.85
+			for _, e in c.parts do
+				local cf = e.part.CFrame
+				e.part.Size = Vector3.new(e.size.X * sc, e.size.Y, e.size.Z * sc)
+				e.part.CFrame = cf
+			end
+			if k >= 1 then
+				c.state = "gone"
+				c.t0 = now
+				for _, e in c.parts do
+					e.part.CanCollide = false
+					e.part.CanQuery = false
+					e.part.Transparency = 1
+				end
+			end
+		elseif c.state == "gone" and now - c.t0 > SHRINK_BACK then
+			c.state = "idle"
+			for _, e in c.parts do
+				e.part.Size = e.size
+				e.part.CanCollide = true
+				e.part.CanQuery = true
+				e.part.Transparency = 0
 			end
 		end
 	end

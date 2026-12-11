@@ -22,7 +22,7 @@ local function bind(char: Model)
 	steps.Name = "EFA_Steps"
 	steps.SoundId = "rbxasset://sounds/action_footsteps_plastic.mp3"
 	steps.Looped = true
-	steps.Volume = 0.12
+	steps.Volume = 0.32
 	steps.Parent = root
 
 	local airTop = -math.huge

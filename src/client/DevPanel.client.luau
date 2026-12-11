@@ -132,6 +132,78 @@ for i = 1, Health.Segments do
 end
 local lastHP = -1
 
+-- 血量低：屏幕四周慢慢出现血渍、画面偏红（血越少越明显，40% 以下开始）
+local Lighting = game:GetService("Lighting")
+local lowCC = Instance.new("ColorCorrectionEffect")
+lowCC.Name = "EFA_LowHP"
+lowCC.Parent = Lighting
+local vignette = Instance.new("Frame")
+vignette.Name = "LowHP"
+vignette.Size = UDim2.fromScale(1, 1)
+vignette.BackgroundTransparency = 1
+vignette.ZIndex = 0
+vignette.Parent = gui
+local edges: { Frame } = {}
+for i, spec in {
+	{ UDim2.fromScale(0, 0), UDim2.fromScale(1, 0.22), 90 },
+	{ UDim2.fromScale(0, 0.78), UDim2.fromScale(1, 0.22), -90 },
+	{ UDim2.fromScale(0, 0), UDim2.fromScale(0.18, 1), 0 },
+	{ UDim2.fromScale(0.82, 0), UDim2.fromScale(0.18, 1), 180 },
+} do
+	local f = Instance.new("Frame")
+	f.Position = spec[1]
+	f.Size = spec[2]
+	f.BackgroundColor3 = Color3.fromRGB(120, 0, 0)
+	f.BorderSizePixel = 0
+	f.ZIndex = 0
+	local g = Instance.new("UIGradient")
+	g.Rotation = spec[3]
+	g.Transparency = NumberSequence.new(0, 1)
+	g.Parent = f
+	f.Parent = vignette
+	edges[i] = f
+end
+-- 几块血渍（圆角方块，贴在屏幕边上）
+local splats: { Frame } = {}
+local rng = Random.new(7)
+for i = 1, 14 do
+	local f = Instance.new("Frame")
+	local side = i % 4
+	local a = rng:NextNumber(0.05, 0.95)
+	local sz = rng:NextInteger(40, 120)
+	local pos = ({
+		UDim2.new(a, 0, 0, rng:NextInteger(-20, 30)),
+		UDim2.new(a, 0, 1, -rng:NextInteger(30, 90)),
+		UDim2.new(0, rng:NextInteger(-20, 40), a, 0),
+		UDim2.new(1, -rng:NextInteger(40, 100), a, 0),
+	})[side + 1]
+	f.Position = pos
+	f.Size = UDim2.fromOffset(sz, math.floor(sz * rng:NextNumber(0.6, 1.2)))
+	f.Rotation = rng:NextInteger(0, 90)
+	f.BackgroundColor3 = Color3.fromRGB(rng:NextInteger(90, 140), 0, 0)
+	f.BorderSizePixel = 0
+	f.ZIndex = 0
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0.5, 0)
+	c.Parent = f
+	f.Parent = vignette
+	splats[i] = f
+end
+local function setLowHP(frac: number)
+	-- frac：血量比例。0.4 以上完全没有，越低越重
+	local k = math.clamp((0.4 - frac) / 0.4, 0, 1)
+	local pulse = k > 0 and (0.85 + 0.15 * math.sin(os.clock() * (3 + 4 * k))) or 1
+	for _, f in edges do
+		f.BackgroundTransparency = 1 - 0.75 * k * pulse
+	end
+	for i, f in splats do
+		local need = i / #splats -- 血越少，出现的血渍越多
+		f.BackgroundTransparency = k >= need * 0.9 and (1 - 0.55 * k) or 1
+	end
+	lowCC.TintColor = Color3.new(1, 1 - 0.35 * k, 1 - 0.35 * k)
+	lowCC.Saturation = -0.3 * k
+end
+
 -- 面板
 local panel = Instance.new("Frame")
 panel.Name = "Panel"
@@ -651,6 +723,9 @@ RunService.RenderStepped:Connect(function()
 			end
 		end
 		lastHP = hum.Health
+		setLowHP(hum.Health / math.max(hum.MaxHealth, 1))
+	else
+		setLowHP(1)
 	end
 	local M = shared.EFAMovement
 	if M and T.Stamina and T.Sprint then

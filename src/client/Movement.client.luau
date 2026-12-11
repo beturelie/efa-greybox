@@ -103,15 +103,13 @@ local crouchHeld = false
 UserInputService.InputBegan:Connect(function(input, processed)
 	if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift then
 		state.sprintHeld = true
-	elseif input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.RightControl or input.KeyCode == Enum.KeyCode.C then
-		crouchHeld = true
+	elseif not processed and (input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.RightControl or input.KeyCode == Enum.KeyCode.C) then
+		crouchHeld = not crouchHeld -- 按一下蹲下，再按一下站起来
 	end
 end)
 UserInputService.InputEnded:Connect(function(input)
 	if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift then
 		state.sprintHeld = false
-	elseif input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.RightControl or input.KeyCode == Enum.KeyCode.C then
-		crouchHeld = false
 	end
 end)
 
@@ -377,14 +375,7 @@ local function onLand(impactVY: number)
 	local fall = state.airTopFeet - feetY()
 	state.airTopFeet = -math.huge
 	checkUnlock(M.floorModel)
-	-- 积木地图：踩过的弹簧垫成为复活点
-	local fm = M.floorModel
-	if fm and fm:GetAttribute("Kind") == "Bounce" and fm:GetAttribute("NoCheckpoint") ~= true and root and inDungeon(root.Position) and M.checkpoint ~= fm then
-		M.checkpoint = fm
-		if M.autopilot == nil then
-			showToast("复活点已更新：死了会回到这个弹簧垫旁边")
-		end
-	end
+	-- v9：不再有复活弹簧垫，死了直接回起点（出生点由服务器放在起点房间）
 	-- 落在弹跳垫上不掉血
 	local onPad = padHeight(M.floorModel) ~= nil or (M.floorModel ~= nil and (M.floorModel:GetAttribute("Kind") == "Shortcut" or M.floorModel:GetAttribute("Kind") == "Slide" or M.floorModel:GetAttribute("Kind") == "Soft"))
 	if T.FallDamage and fall > P.FallSafeHeight and not onPad and not (M.autopilot ~= nil) then
@@ -604,6 +595,7 @@ local function bindCharacter(char: Model)
 	state.wasGrounded = false
 	state.inJump = false
 	M.crouched = false
+	crouchHeld = false
 	standHip = humanoid.HipHeight > 0.5 and humanoid.HipHeight or 2
 	if humanoid.RigType == Enum.HumanoidRigType.R6 then
 		warn("[EFA] 角色是 R6，蹲下要 R15（游戏设置 → 头像 → R15）")

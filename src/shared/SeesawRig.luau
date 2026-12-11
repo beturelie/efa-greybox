@@ -57,6 +57,26 @@ function SeesawRig.build(parent: Instance, spec: Spec, frame: CFrame?): Model
 	local lo, hi = spec.zoneA:Min(spec.zoneB), spec.zoneA:Max(spec.zoneB)
 	anchor(rig, "HeavyZone", f * CFrame.new((lo + hi) / 2), hi - lo)
 	anchor(rig, "HeavyStart", f * CFrame.new(spec.box))
+	-- 拿起箱子后才显示的提示：箱子要放到跷跷板翘起来的那一头
+	do
+		local hint = anchor(rig, "DropHint", f * CFrame.new(spec.pivot + Vector3.new(0, 5, -spec.half * 0.65)))
+		local g = Instance.new("BillboardGui")
+		g.Name = "DropHintGui"
+		g.Size = UDim2.fromOffset(260, 60)
+		g.AlwaysOnTop = true
+		g.LightInfluence = 0
+		g.Enabled = false
+		g.Parent = hint
+		local t = Instance.new("TextLabel")
+		t.BackgroundTransparency = 1
+		t.Size = UDim2.fromScale(1, 1)
+		t.Font = Enum.Font.GothamBold
+		t.TextSize = 24
+		t.TextColor3 = Color3.fromRGB(255, 220, 60)
+		t.TextStrokeTransparency = 0.2
+		t.Text = "箱子放到这一头\n↓"
+		t.Parent = g
+	end
 
 	-- 活动范围：地上画一圈黄线
 	local function line(n: string, a: Vector3, b: Vector3)

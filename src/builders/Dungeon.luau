@@ -17,11 +17,15 @@ local SeesawRig = require(Shared:WaitForChild("SeesawRig"))
 local FogPit = require(Shared:WaitForChild("FogPit"))
 local Config = require(Shared:WaitForChild("Config"))
 local CustomBlocks = require(script.Parent:WaitForChild("CustomBlocks"))
+local Decor = require(script.Parent:WaitForChild("Decor"))
 
 local Dungeon = {}
 Dungeon.OnlyCustom = false -- 面板「只用我搭的积木块生成」：随机地图里只放 Lydia 自己搭的积木块
 
 Dungeon.Origin = Vector3.new(0, 0, 4000) -- 离其他测试区很远
+Dungeon.MaxRooms = 8
+Dungeon.FlowerChance = 0.75 -- 有蓝花引路的地图比例
+Dungeon.PitShallowMin, Dungeon.PitDeepMax = 0.7, 1.4 -- 紫雾坑深度在设计深度的 70%~140% 之间随机
 local WALL = Rooms.Wall
 local STACK_MAX = 150 -- 叠起来最高到地面以上多少（再高会碰到上一层）
 
@@ -93,7 +97,8 @@ local function roomBoxes(room: any, k: number, t: Vector3): (Box, { Box })
 	local main = worldRect(k, t, 0, room.W, -2, room.H + 2, 0, room.D)
 	local list = { main }
 	for _, pit in room.pits do
-		table.insert(list, worldRect(k, t, pit.x0 - 2, pit.x1 + 2, -pit.depth - 2, 0, pit.z0 - 2, pit.z1 + 2))
+		local maxDepth = pit.fixedDepth and pit.depth or math.ceil(pit.depth * Dungeon.PitDeepMax)
+		table.insert(list, worldRect(k, t, pit.x0 - 2, pit.x1 + 2, -maxDepth - 2, 0, pit.z0 - 2, pit.z1 + 2))
 	end
 	return main, list
 end
@@ -135,6 +140,9 @@ local function pickRoomTypes(shift: number): { any }
 	end
 	for _, r in Rooms.Pool do
 		if Dungeon.OnlyCustom and hasCustom and not r.template then
+			continue
+		end
+		if (r.minShift or 1) > shift then
 			continue
 		end
 		local w = r.weight * (r.highValue and (1 + 0.5 * (shift - 1)) or 1)
@@ -235,7 +243,7 @@ end
 
 -- 生成布局（只算位置，不建模型）
 function Dungeon.layout(shift: number, origin: Vector3): ({ Placed }, { Duct })
-	local target = math.max(2, 1 + shift)
+	local target = math.clamp(1 + shift, 2, Dungeon.MaxRooms) -- 时间固定 10 分钟，积木块数量也封顶
 	local start: Placed = {
 		room = Rooms.Start,
 		k = 0,
@@ -614,7 +622,15 @@ local function buildRoom(p: Placed, parent: Instance, leaveCorner: string)
 
 	-- 紫雾坑（弹簧垫坑 / 平台坑）
 	for i, pit in room.pits do
-		FogPit.build(model, pit, tostring(i))
+		-- 每张地图的坑深都随机：有的深一点，有的浅一点（坑里有固定摆设的不变）
+		local pp = table.clone(pit)
+		if not pit.fixedDepth then
+			pp.depth = math.floor(pit.depth * (Dungeon.PitShallowMin + math.random() * (Dungeon.PitDeepMax - Dungeon.PitShallowMin)) + 0.5)
+			if pp.pad then
+				pp.pad = table.clone(pit.pad)
+			end
+		end
+		FogPit.build(model, pp, tostring(i))
 	end
 
 	-- 四面外墙，接上的门和管道开洞；接上的管道往房间里伸一段，真的像一条管道
@@ -693,8 +709,60 @@ local function buildRoom(p: Placed, parent: Instance, leaveCorner: string)
 
 	-- 积木块里的东西
 	for _, b in room.blocks do
+		if b.kind == "Wind" then
+			-- 风：看不见的范围 + 顺着风向飘的白色细烟（本机脚本按 WindX/Y/Z 推人）
+			local lo, hi = b.a:Min(b.b), b.a:Max(b.b)
+			local zone = Instance.new("Part")
+			zone.Name = b.name
+			zone.Anchored = true
+			zone.CanCollide = false
+			zone.CanQuery = false
+			zone.CanTouch = false
+			zone.Transparency = 1
+			zone.Size = hi - lo
+			zone.CFrame = CFrame.new((lo + hi) / 2)
+			local wm = Instance.new("Model")
+			wm.Name = b.name
+			for k, v in b.attrs do
+				wm:SetAttribute(k, v)
+			end
+			zone.Parent = wm
+			local dir = Vector3.new(b.attrs.WindX, b.attrs.WindY, b.attrs.WindZ)
+			local pe = Instance.new("ParticleEmitter")
+			pe.Texture = "rbxasset://textures/particles/smoke_main.dds"
+			pe.Color = ColorSequence.new(Color3.fromRGB(235, 240, 255))
+			pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0.85), NumberSequenceKeypoint.new(1, 1) })
+			pe.Size = NumberSequence.new(1.2, 2.5)
+			pe.Lifetime = NumberRange.new(2.5, 3.5)
+			pe.Rate = math.clamp(zone.Size.X * zone.Size.Z / 120, 6, 30)
+			pe.Speed = NumberRange.new(dir.Magnitude * 1.2)
+			pe.SpreadAngle = Vector2.new(4, 4)
+			pe.LightInfluence = 0
+			pe.EmissionDirection = Enum.NormalId.Top
+			pe.Parent = zone
+			-- 粒子朝风的方向飘：把零件转过去让它的「上」对着风
+			if dir.Magnitude > 0.01 then
+				local up = dir.Unit
+				local ref = math.abs(up.Y) > 0.9 and Vector3.xAxis or Vector3.yAxis
+				local right = ref:Cross(up).Unit
+				local back = right:Cross(up).Unit
+				zone.CFrame = CFrame.fromMatrix((lo + hi) / 2, right, up, back)
+				local sz = hi - lo
+				-- 转过之后尺寸也要对应
+				local function along(v: Vector3): number
+					return math.abs(v.X) * sz.X + math.abs(v.Y) * sz.Y + math.abs(v.Z) * sz.Z
+				end
+				zone.Size = Vector3.new(along(right), along(up), along(back))
+			end
+			wm.Parent = model
+			continue
+		end
 		local collide = b.kind ~= "Hazard"
-		Blocks.box(model, b.name, b.kind, b.a, b.b, collide, b.attrs)
+		local bm = Blocks.box(model, b.name, b.kind, b.a, b.b, collide, b.attrs)
+		if b.attrs and b.attrs.Fan then
+			-- 风扇：深色金属格栅
+			recolor(bm, Color3.fromRGB(70, 76, 86), Enum.Material.DiamondPlate)
+		end
 		if b.kind == "Soft" then
 			label(model, (b.a + b.b) / 2 + Vector3.new(0, 4, 0), "软垫", "落上来不扣血", 50)
 		end
@@ -884,6 +952,11 @@ local function buildRoom(p: Placed, parent: Instance, leaveCorner: string)
 		part("RewardPedestal", Vector3.new(4, 1.5, 4), CFrame.new(rp + Vector3.new(0, 0.75, 0)), Color3.fromRGB(230, 190, 60), Enum.Material.SmoothPlastic)
 	end
 
+	-- 换材质、加装饰（不碰平台）
+	if not room.template then
+		Decor.apply(model, room, WALL)
+	end
+
 	-- 摆到世界里
 	model.WorldPivot = CFrame.new()
 	model:PivotTo(CFrame.new(p.t) * CFrame.Angles(0, p.k * math.pi / 2, 0))
@@ -896,6 +969,12 @@ local function buildRoom(p: Placed, parent: Instance, leaveCorner: string)
 				local w = toWorld(p, Vector3.new(cx, 0, cz))
 				m:SetAttribute("SpinCenterX", w.X)
 				m:SetAttribute("SpinCenterZ", w.Z)
+			end
+			local wx, wz = m:GetAttribute("WindX"), m:GetAttribute("WindZ")
+			if typeof(wx) == "number" and typeof(wz) == "number" then
+				local w = rot(p.k, Vector3.new(wx, 0, wz))
+				m:SetAttribute("WindX", w.X)
+				m:SetAttribute("WindZ", w.Z)
 			end
 			local axis = m:GetAttribute("MoveAxis")
 			if axis == "X" or axis == "Z" then
@@ -1046,6 +1125,151 @@ function Dungeon.buildSlide(parent: Instance, origin: Vector3, corner: string)
 	return folder
 end
 
+---------------------------------------------------------------------------
+-- 蓝色花花：75% 的地图会有一串小蓝花，从起点一路长到其中一个额外撤离点（只引一个）。
+-- 起点附近很稀，越靠近撤离点越密；每个门口两边都有。花可以长在平台上（顺便指路）。
+-- 被引到的那个撤离点里还有一段很轻的音乐盒声（本机脚本 MusicBox.client 播放）。
+---------------------------------------------------------------------------
+local FLOWER_BLUE = Color3.fromRGB(70, 140, 255)
+local function flower(parent: Instance, pos: Vector3, rng: Random)
+	local m = Instance.new("Model")
+	m.Name = "BlueFlower"
+	local s = rng:NextNumber(0.8, 1.3)
+	local rot = rng:NextNumber(0, math.pi * 2)
+	local function disc(name: string, d: number, off: Vector3, color: Color3)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Shape = Enum.PartType.Cylinder
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = false
+		p.Size = Vector3.new(0.06, d, d)
+		p.CFrame = CFrame.new(pos + off) * CFrame.Angles(0, 0, math.pi / 2)
+		p.Color = color
+		p.Material = Enum.Material.SmoothPlastic
+		p.Parent = m
+	end
+	for i = 0, 4 do
+		local a = rot + i * math.pi * 2 / 5
+		disc("Petal", 0.7 * s, Vector3.new(math.cos(a) * 0.42 * s, 0.05, math.sin(a) * 0.42 * s), FLOWER_BLUE)
+	end
+	disc("Center", 0.38 * s, Vector3.new(0, 0.08, 0), Color3.fromRGB(255, 235, 140))
+	m.Parent = parent
+end
+
+local function plantTrail(folder: Folder, placed: { Placed })
+	-- 选最深的那个额外撤离点
+	local goal: Placed? = nil
+	for _, p in placed do
+		if p.room.exit and (not goal or p.depth > goal.depth) then
+			goal = p
+		end
+	end
+	if not goal then
+		return
+	end
+	-- 从起点往撤离点找一条路（按接口走）
+	local prev: { [Placed]: { p: Placed, myConn: any, otherConn: any } } = {}
+	local queue = { placed[1] }
+	local seen = { [placed[1]] = true }
+	while #queue > 0 do
+		local cur = table.remove(queue, 1)
+		if cur == goal then
+			break
+		end
+		for cid, link in cur.links do
+			local o = link.other
+			if not seen[o] then
+				seen[o] = true
+				local myConn
+				for _, c in cur.room.connectors do
+					if c.id == cid then
+						myConn = c
+					end
+				end
+				prev[o] = { p = cur, myConn = myConn, otherConn = link.conn }
+				table.insert(queue, o)
+			end
+		end
+	end
+	if not prev[goal] then
+		return
+	end
+	-- 倒推出每个积木块里「从哪进、从哪出」
+	type Leg = { p: Placed, from: Vector3, to: Vector3 }
+	local legs: { Leg } = {}
+	local function inside(p: Placed, c: any): Vector3
+		local w = toWorld(p, connPoint(p.room, c))
+		if c.face == "U" then
+			return w - Vector3.new(0, p.room.H, 0) -- 天花板口：花长在正下方的地上
+		elseif c.face == "D" then
+			return w
+		end
+		return w - rot(p.k, FACE_N[c.face]) * 4
+	end
+	local nodeTo = toWorld(goal, (goal.room.deposit.a + goal.room.deposit.b) / 2)
+	local node = goal
+	while prev[node] do
+		local pr = prev[node]
+		table.insert(legs, 1, { p = node, from = inside(node, pr.otherConn), to = nodeTo })
+		nodeTo = inside(pr.p, pr.myConn)
+		node = pr.p
+	end
+	table.insert(legs, 1, { p = placed[1], from = toWorld(placed[1], Rooms.Start.spawn), to = nodeTo })
+
+	local trail = Instance.new("Folder")
+	trail.Name = "FlowerTrail"
+	trail.Parent = folder
+	local rng = Random.new()
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { folder }
+	params.RespectCanCollide = true
+	for li, leg in legs do
+		-- 第一段很稀，最后两段很密
+		local spacing = li == 1 and 30 or (li >= #legs - 1 and 9 or 16)
+		local d = leg.to - leg.from
+		local len = Vector3.new(d.X, 0, d.Z).Magnitude
+		local n = math.max(1, math.floor(len / spacing))
+		for i = (li == 1 and 1 or 0), n do
+			local t = i / n
+			local p = leg.from + d * t
+			local side = Vector3.new(-d.Z, 0, d.X)
+			side = side.Magnitude > 0.01 and side.Unit or Vector3.xAxis
+			p += side * rng:NextNumber(-2.5, 2.5)
+			local hit = workspace:Raycast(p + Vector3.new(0, 8, 0), Vector3.new(0, -30, 0), params)
+			if hit and hit.Normal.Y > 0.7 and hit.Position.Y > p.Y - 6 and hit.Position.Y < p.Y + 7 then
+				flower(trail, hit.Position, rng)
+			end
+		end
+		-- 门口两边各一朵（一定会有），提示从这里出去
+		if li < #legs then
+			for _, sgn in { -1, 1 } do
+				local side = Vector3.new(-d.Z, 0, d.X)
+				side = side.Magnitude > 0.01 and side.Unit or Vector3.xAxis
+				local p = leg.to + side * sgn * 4
+				local hit = workspace:Raycast(p + Vector3.new(0, 6, 0), Vector3.new(0, -20, 0), params)
+				if hit then
+					flower(trail, hit.Position, rng)
+				end
+			end
+		end
+	end
+	-- 音乐盒声的位置
+	local spot = Instance.new("Part")
+	spot.Name = "MusicBoxSpot"
+	spot.Anchored = true
+	spot.CanCollide = false
+	spot.CanQuery = false
+	spot.CanTouch = false
+	spot.Transparency = 1
+	spot.Size = Vector3.new(1, 1, 1)
+	spot.Position = toWorld(goal, goal.room.rewardPos) + Vector3.new(0, 3, 0)
+	spot.Parent = trail
+end
+
 export type Result = {
 	folder: Folder,
 	rooms: { { id: string, name: string, highValue: boolean, loot: { { pos: Vector3, high: boolean } } } },
@@ -1164,6 +1388,12 @@ function Dungeon.build(shift: number, floorY: number): Result
 		table.insert(parts, string.format("  管道 %d 条", #ducts))
 	end
 	folder.Parent = root
+	if math.random() < Dungeon.FlowerChance then
+		local ok, err = pcall(plantTrail, folder, placed)
+		if not ok then
+			warn("[EFA] 蓝花引路失败：", err)
+		end
+	end
 	local start = placed[1]
 	local dep = Rooms.Start.deposit
 	local a, b = toWorld(start, dep.a), toWorld(start, dep.b)

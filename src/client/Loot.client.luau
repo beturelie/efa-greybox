@@ -89,7 +89,7 @@ local challengeLabel = label({
 })
 local coinLabel = label({
 	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -16, 0, 14),
+	Position = UDim2.new(1, -16, 0, 44),
 	Size = UDim2.fromOffset(200, 30),
 	TextSize = 24,
 	TextXAlignment = Enum.TextXAlignment.Right,
@@ -136,7 +136,11 @@ bar.Position = UDim2.new(0.5, 0, 1, -16)
 bar.Size = UDim2.fromOffset(4 * 92 + 3 * 8, 84)
 bar.BackgroundTransparency = 1
 bar.Parent = gui
-for i = 1, R.CarryLimit do
+local MAX_SLOTS = R.CarryLimit + 4 -- 穿上金色背包最多 8 格
+local function carryLimit(): number
+	return R.CarryLimit + ((player:GetAttribute("Backpack") :: number?) or 0)
+end
+for i = 1, MAX_SLOTS do
 	local f = Instance.new("Frame")
 	f.Position = UDim2.fromOffset((i - 1) * 100, 0)
 	f.Size = UDim2.fromOffset(92, 84)
@@ -209,6 +213,11 @@ end
 
 local function refreshSlots()
 	local inv = inventory()
+	local lim = carryLimit()
+	bar.Size = UDim2.fromOffset(lim * 92 + (lim - 1) * 8, 84)
+	for i, sl in slots do
+		sl.frame.Visible = i <= lim
+	end
 	if selected > math.max(#inv, 1) then
 		selected = math.max(#inv, 1)
 	end
@@ -218,8 +227,15 @@ local function refreshSlots()
 		if it then
 			s.swatch.BackgroundColor3 = itemColor[it.id] or Color3.new(1, 1, 1)
 			s.name.Text = it.name
-			s.value.Text = tostring(it.value)
-			s.value.TextColor3 = Config.Tiers[Config.TierOf(it.value)].color
+			if it.backpack then
+				local bt = Config.Backpacks[it.backpack]
+				s.swatch.BackgroundColor3 = bt and bt.color or Color3.new(1, 1, 1)
+				s.value.Text = string.format("长按 E 穿上 +%d格", it.backpack)
+				s.value.TextColor3 = bt and bt.color or Color3.new(1, 1, 1)
+			else
+				s.value.Text = tostring(it.value)
+				s.value.TextColor3 = Config.Tiers[Config.TierOf(it.value)].color
+			end
 		else
 			s.name.Text = ""
 			s.value.Text = ""
@@ -230,6 +246,7 @@ local function refreshSlots()
 	end
 end
 player:GetAttributeChangedSignal("Inventory"):Connect(refreshSlots)
+player:GetAttributeChangedSignal("Backpack"):Connect(refreshSlots)
 refreshSlots()
 
 -- 看着的物资
@@ -330,6 +347,8 @@ end
 
 -- 输入
 local qDownAt: number? = nil
+local eDownAt: number? = nil -- 长按 E：穿上选中的背包
+local equipRemote = ReplicatedStorage:WaitForChild("EFA_EquipBackpack") :: RemoteEvent
 local HOLD_Q = 0.5
 UserInputService.InputBegan:Connect(function(input, processed)
 	if processed then
@@ -337,6 +356,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	end
 	local k = input.KeyCode
 	if k == Enum.KeyCode.E then
+		eDownAt = os.clock()
 		local it = interactTarget
 		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if it and root and not player:GetAttribute("CarryingHeavy") and (not target or (it.Position - root.Position).Magnitude < (target.Position - root.Position).Magnitude) then
@@ -349,7 +369,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 			carryRemote:FireServer(target)
 		elseif target then
 			-- 不等服务器：本机立刻出声、物体立刻消失，手感才跟手
-			if #inventory() < R.CarryLimit then
+			if #inventory() < carryLimit() then
 				local tier = (target:GetAttribute("Tier") :: number?) or 1
 				if tier >= 4 then
 					Sfx.pickupSuper()
@@ -386,21 +406,28 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		end
 	elseif k == Enum.KeyCode.Q then
 		qDownAt = os.clock()
-	elseif k == Enum.KeyCode.One or k == Enum.KeyCode.Two or k == Enum.KeyCode.Three or k == Enum.KeyCode.Four then
-		local n = ({ [Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3, [Enum.KeyCode.Four] = 4 })[k]
-		selected = n
-		refreshSlots()
+	else
+		local n = ({ [Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3, [Enum.KeyCode.Four] = 4, [Enum.KeyCode.Five] = 5, [Enum.KeyCode.Six] = 6, [Enum.KeyCode.Seven] = 7, [Enum.KeyCode.Eight] = 8 })[k]
+		if n and n <= carryLimit() then
+			selected = n
+			refreshSlots()
+		end
 	end
 end)
 UserInputService.InputEnded:Connect(function(input)
 	if input.KeyCode == Enum.KeyCode.Q then
 		qDownAt = nil
+	elseif input.KeyCode == Enum.KeyCode.E then
+		eDownAt = nil
 	end
 end)
 
 local Confetti = require(script.Parent:WaitForChild("Confetti"))
 feedbackRemote.OnClientEvent:Connect(function(kind: string, name: string?, value: number?, extra: number?)
-	if kind == "gateOpen" then
+	if kind == "extracted" then
+		Sfx.celebrate()
+		showToast("撤离成功！", Color3.fromRGB(120, 200, 255))
+	elseif kind == "gateOpen" then
 		Sfx.gateOpen()
 		Confetti.small()
 		showToast(string.format("「%s」的大门打开了！M 键能看到红色箭头", name or "额外撤离点"), Color3.fromRGB(255, 220, 90))
@@ -422,13 +449,19 @@ feedbackRemote.OnClientEvent:Connect(function(kind: string, name: string?, value
 	elseif kind == "delivered" then
 		Sfx.deposit()
 		showToast(string.format("交了 %s　%d / %d　倒计时重置", name or "", value or 0, extra or 0), Color3.fromRGB(255, 190, 80))
+	elseif kind == "equip" then
+		Sfx.unlock()
+		local bt = Config.Backpacks[value or 1]
+		showToast(string.format("穿上了%s：背包现在 %d 格", name or "背包", carryLimit()), bt and bt.color)
 	elseif kind == "notYours" then
 		Sfx.denied()
 		showToast("这是别人解开机关拿到的奖励", Color3.fromRGB(255, 160, 120))
 	elseif kind == "pickup" then
 		local ti = Config.TierOf(value or 0)
 		local tier = Config.Tiers[ti]
-		if ti >= 3 then
+		if (value or 0) <= 0 then
+			showToast(string.format("拾取 %s（选中它，长按 E 穿上）", name or ""), Color3.new(1, 1, 1))
+		elseif ti >= 3 then
 			showToast(string.format("%s！%s  +%d", tier.name, name or "", value or 0), tier.color)
 		else
 			showToast(string.format("拾取 %s  +%d", name or "", value or 0), tier.color)
@@ -495,7 +528,7 @@ local celSub = label({
 	Position = UDim2.fromScale(0.5, 0.55),
 	Size = UDim2.fromOffset(900, 50),
 	TextSize = 30,
-	Text = "这一班完成了，不用再收集。回起点房间，从角落打开的滑梯口跳下去",
+	Text = "这一班完成了！回到撤离点（起点，或者已经解开的额外撤离点），走进蓝色区域就离开",
 	ZIndex = 21,
 })
 celSub.Parent = celebrate
@@ -597,6 +630,7 @@ local function makeArrow(color: Color3, textColor: Color3): Arrow
 	bg.StudsOffset = Vector3.new(0, 1.8, 0)
 	bg.AlwaysOnTop = true
 	bg.LightInfluence = 0
+	bg.Enabled = false -- 距离改成屏幕下方的大字，箭头上不再写小字
 	bg.Parent = anchor
 	local text = label({ Size = UDim2.fromScale(1, 1), TextSize = 20, Text = "", TextColor3 = textColor })
 	text.Parent = bg
@@ -627,7 +661,23 @@ local function placeArrow(ar: Arrow, pos: Vector3, goal: Vector3, what: string)
 	end
 	ar.text.Text = table.concat(lines, "\n")
 	ar.model.Parent = workspace.CurrentCamera
+	local s = string.format("%s %d 米", what, math.floor(d.Magnitude + 0.5))
+	if d.Y < -6 then
+		s ..= string.format(" ↓%d", math.floor(-d.Y + 0.5))
+	elseif d.Y > 6 then
+		s ..= string.format(" ↑%d", math.floor(d.Y + 0.5))
+	end
+	return s
 end
+
+local distLabel = label({
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 1, -132),
+	Size = UDim2.fromOffset(700, 36),
+	TextSize = 30,
+	Text = "",
+	RichText = true,
+})
 
 local mHint = label({
 	AnchorPoint = Vector2.new(1, 1),
@@ -677,6 +727,7 @@ updateCompass = function()
 		end
 	end
 	if not (arrowOn and inMap and root and cam and lo and hi) then
+		distLabel.Text = ""
 		greenArrow.model.Parent = nil
 		for _, ar in redArrows do
 			ar.model.Parent = nil
@@ -688,8 +739,11 @@ updateCompass = function()
 	flat = flat.Magnitude > 1e-3 and flat.Unit or Vector3.new(0, 0, -1)
 	local right = Vector3.new(-flat.Z, 0, flat.X)
 	local bob = math.sin(os.clock() * 3) * 0.12
-	local base = root.Position + flat * 4.5 + Vector3.new(0, 2.6 + bob, 0)
-	placeArrow(greenArrow, base, (lo + hi) / 2 + Vector3.new(0, 2, 0), "起点撤离点")
+	-- 第一人称：箭头放低到腰的位置、往前一点，不挡视线；第三人称：头顶前方
+	local head = char and char:FindFirstChild("Head") :: BasePart?
+	local firstPerson = head ~= nil and (cam.CFrame.Position - head.Position).Magnitude < 1.5
+	local base = firstPerson and (root.Position + flat * 6 + Vector3.new(0, -1.2 + bob, 0)) or (root.Position + flat * 4.5 + Vector3.new(0, 2.6 + bob, 0))
+	local texts = { '<font color="#5ef08a">' .. placeArrow(greenArrow, base, (lo + hi) / 2 + Vector3.new(0, 2, 0), "起点") .. "</font>" }
 	for i, e in exits do
 		local ar = redArrows[i]
 		if not ar then
@@ -698,8 +752,9 @@ updateCompass = function()
 		end
 		local side = (i % 2 == 1) and 1 or -1
 		local pos = base + right * side * 3.2 * math.ceil(i / 2) + Vector3.new(0, 0.6, 0)
-		placeArrow(ar, pos, Vector3.new(e.x, e.y + 2, e.z), "额外撤离点")
+		table.insert(texts, '<font color="#ff7070">' .. placeArrow(ar, pos, Vector3.new(e.x, e.y + 2, e.z), "额外撤离点") .. "</font>")
 	end
+	distLabel.Text = table.concat(texts, "　　")
 	for i = #exits + 1, #redArrows do
 		redArrows[i].model.Parent = nil
 	end
@@ -738,7 +793,7 @@ RunService.RenderStepped:Connect(function()
 		roundLabel.Text = string.format("第 %d 班　剩余 %s　已交付 %d / %d　命 %s", (roundInfo:GetAttribute("Shift") :: number?) or 1, fmt(left), dep, quota, string.rep("♥", lives) .. string.rep("♡", math.max(0, R.Lives - lives)))
 		roundLabel.TextColor3 = left < 20 and Color3.fromRGB(255, 120, 100) or Color3.new(1, 1, 1)
 	elseif phase == "slide" or phase == "riding" then
-		roundLabel.Text = string.format("第 %d 班完成！起点房间角落的滑梯口打开了，跳下去滑到下一层", (roundInfo:GetAttribute("Shift") :: number?) or 1)
+		roundLabel.Text = string.format("第 %d 班完成！走进蓝色撤离点（起点或额外撤离点）就去下一班", (roundInfo:GetAttribute("Shift") :: number?) or 1)
 		roundLabel.TextColor3 = Color3.fromRGB(90, 240, 140)
 	elseif phase == "ended" then
 		local nextIn = ((roundInfo:GetAttribute("NextAt") :: number?) or now) - now
@@ -746,19 +801,30 @@ RunService.RenderStepped:Connect(function()
 		roundLabel.TextColor3 = dep >= quota and Color3.fromRGB(90, 240, 140) or Color3.fromRGB(255, 160, 120)
 	end
 
+	-- 跷跷板提示：拿着重箱子时才显示
+	local carrying = player:GetAttribute("CarryingHeavy") == true
+	for _, hb in heavyParts do
+		local rig = hb.Parent
+		local hint = rig and rig:FindFirstChild("DropHint")
+		local g = hint and hint:FindFirstChild("DropHintGui") :: BillboardGui?
+		if g then
+			g.Enabled = carrying
+		end
+	end
+
 	-- 拾取目标
 	target = findTarget()
 	highlight.Adornee = target
 	if player:GetAttribute("CarryingHeavy") then
 		highlight.Adornee = nil
-		prompt.Text = "E  放下重箱子"
+		prompt.Text = "E  放下重箱子（放到跷跷板翘起来那一头的黄色提示下面）"
 		prompt.TextColor3 = Color3.fromRGB(255, 220, 160)
 	elseif target and target:GetAttribute("Heavy") then
 		prompt.Text = "E  搬起重箱子"
 		prompt.TextColor3 = Color3.fromRGB(255, 220, 160)
 	elseif target then
 		local inv = inventory()
-		local full = #inv >= R.CarryLimit
+		local full = #inv >= carryLimit()
 		prompt.Text = full and "背包满了" or string.format("E  拾取 %s（%d）", tostring(target:GetAttribute("ItemName")), (target:GetAttribute("Value") :: number?) or 0)
 		prompt.TextColor3 = full and Color3.fromRGB(255, 120, 100) or Color3.new(1, 1, 1)
 	else
@@ -776,6 +842,22 @@ RunService.RenderStepped:Connect(function()
 	coinLabel.Text = string.format("金币 %d", (player:GetAttribute("Coins") :: number?) or 0)
 	local ch = roundInfo:GetAttribute("Challenge")
 	challengeLabel.Text = typeof(ch) == "string" and ch or ""
+
+	-- 长按 E 穿背包
+	do
+		local inv = inventory()
+		local it = inv[selected]
+		if it and it.backpack then
+			if not target and not interactTarget then
+				prompt.Text = string.format("长按 E  穿上%s（多 %d 格）", it.name, it.backpack)
+				prompt.TextColor3 = Config.Backpacks[it.backpack].color
+			end
+			if eDownAt and os.clock() - eDownAt >= 0.5 then
+				eDownAt = nil
+				equipRemote:FireServer(selected)
+			end
+		end
+	end
 
 	-- 长按 Q 丢弃
 	if qDownAt then
