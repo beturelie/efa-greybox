@@ -229,6 +229,9 @@ function Sfx.slide()
 end
 
 function Sfx.heal()
+	do
+		return -- Lydia：回血不要任何声音
+	end
 	play(PING, 0.08, semi(0))
 end
 
@@ -361,6 +364,16 @@ function Sfx.coin()
 	if not custom("coin") then
 		arpeggio({ 12, 19 }, 0.07, 0.3)
 	end
+end
+
+-- 节拍平台：倒数的「嗒」（越来越高）和换组的「咚」
+function Sfx.beatTick(i: number)
+	play(CLICK, 0.22, 0.7 + 0.12 * i)
+	play(PING, 0.12, semi(-7 + 2 * i))
+end
+function Sfx.beatSwitch()
+	play(PING, 0.28, semi(-12))
+	play(THUD, 0.25, 1.3)
 end
 
 -- 试听（面板用）

@@ -159,7 +159,11 @@ Config.Round = {
 	-- 每个区域每回合随机放几个物资
 	MinPerArea = 4,
 	MaxPerArea = 10,
-	HighValueMin = 50, -- 高价值点至少这么值钱
+	HighValueMin = 50, -- （旧）高价值点至少这么值钱；现在按额度比例：HighPointFrac
+	HighPointFrac = 0.12, -- 高价值点至少值这一班额度的 12%
+	MaxItemFrac = 0.25, -- 单件物资最多值额度的 25%
+	ValueGrowth = 0.8, -- 物资价值随额度增长：× (额度 / 第一班额度) ^ 0.8（比额度涨得慢一点，越往后要拿得越多）
+	TopTierMinDepth = 2, -- 超高价值物资离起点至少隔几个积木块（起点 0，挨着起点的 1）
 }
 
 -- 紫雾坑（面板里能调，只在本机生效；调好点「输出参数」发给 Claude）
@@ -249,16 +253,22 @@ Config.ExitsUI = {
 
 -- 物资（白模：用颜色和形状区分）
 -- 物资分 4 档（按这一件的实际价值）：颜色 = 描边和价格文字的颜色
+-- 档位按「占这一班额度的比例」算（Lydia：最值钱的东西也不能一件就交完额度）
+--   低 < 6%　中 6%~12%　高 12%~20%　超高 ≥ 20%（单件最多 25%）
 Config.Tiers = {
 	{ name = "低价值", min = 0, color = Color3.fromRGB(235, 235, 235) },
-	{ name = "中价值", min = 30, color = Color3.fromRGB(90, 225, 110) },
-	{ name = "高价值", min = 70, color = Color3.fromRGB(80, 160, 255) },
-	{ name = "超高价值", min = 150, color = Color3.fromRGB(255, 200, 50) },
+	{ name = "中价值", min = 0.06, color = Color3.fromRGB(90, 225, 110) },
+	{ name = "高价值", min = 0.12, color = Color3.fromRGB(80, 160, 255) },
+	{ name = "超高价值", min = 0.2, color = Color3.fromRGB(255, 200, 50) },
 }
-function Config.TierOf(value: number): number
+function Config.QuotaOf(shift: number): number
+	return Config.Round.Quota + Config.Round.QuotaPerShift * (math.max(1, shift) - 1)
+end
+function Config.TierOf(value: number, quota: number?): number
+	local frac = value / math.max(quota or Config.Round.Quota, 1)
 	local t = 1
 	for i, tier in Config.Tiers do
-		if value >= tier.min then
+		if frac >= tier.min then
 			t = i
 		end
 	end

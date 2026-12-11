@@ -677,12 +677,13 @@ do
 	beat("Beat3", 98, 60, 9, 0)
 	beat("Beat4", 110, 70, 12, 1)
 	table.insert(blocks, P2("UpLedge", 120, 66, 12, 4))
-	table.insert(blocks, B("Updraft", "Wind", 126, 138, 12, 44, 53, 65, { WindX = 0, WindY = 28, WindZ = 0 }))
+	-- 气流柱：12 高以上把人往上托，到顶上 6 格会悬停（Hover），人可以在空中慢慢挪出去，落到旁边的高台上
+	table.insert(blocks, B("Updraft", "Wind", 126, 138, 12, 48, 53, 65, { WindX = 0, WindY = 30, WindZ = 0, Hover = 6 }))
 	table.insert(blocks, B("UpFan", "Wall", 126, 138, 0, 1, 53, 65, { Fan = true, FanUp = true }))
-	table.insert(blocks, P("HighW", 98, 110, 36, 82, 96))
-	table.insert(blocks, P("HighE", 160, 174, 30, 70, 84))
-	table.insert(loot, L(104, 36, 89, true))
-	table.insert(loot, L(167, 30, 77, true))
+	table.insert(blocks, P("HighW", 112, 122, 40, 74, 88)) -- 离气流柱 4 格，悬停时往西北挪出去
+	table.insert(blocks, P("HighE", 142, 152, 34, 52, 64)) -- 离气流柱 4 格，往东挪出去落 6~8 格
+	table.insert(loot, L(117, 40, 81, true))
+	table.insert(loot, L(147, 34, 58, true))
 	table.insert(loot, L(120, 12, 66))
 	table.insert(labels, T(130, 18, 30, "上升气流", "踩着节拍上去，走进气流柱，在空中拐到高台"))
 	-- 北：缩小平台
@@ -694,8 +695,9 @@ do
 	table.insert(blocks, P2("Shrink4", 99, 140, 8, 3, SH)) -- 中心距约 26（接近极限）
 	table.insert(blocks, P2("Shrink5", 121, 151, 8, 3, SH))
 	table.insert(blocks, P2("Shrink6", 141, 137, 10, 3, SH))
-	table.insert(blocks, P("NEnd", 156, 174, 12, 126, 146))
-	table.insert(loot, L(165, 12, 136, true))
+	-- 终点：紫雾中间的孤岛（四周都是雾，坑沿离它 8 格以上、低 12 格，只能从缩小平台跳过来）
+	table.insert(blocks, B("NEnd", "Platform", 150, 162, -20, 12, 128, 144))
+	table.insert(loot, L(156, 12, 136, true))
 	table.insert(loot, L(86, 6, 158))
 	table.insert(loot, L(10, 0, 172))
 	table.insert(labels, T(88, 16, 112, "缩小平台", "站上去就开始缩：别停"))
@@ -726,7 +728,7 @@ do
 		beams = {},
 		pits = {
 			{ x0 = 6, x1 = 80, z0 = 30, z1 = 90, depth = 18, kind = "spring", pad = { x0 = 6, x1 = 12, z0 = 84, z1 = 90 }, fixedDepth = true },
-			{ x0 = 20, x1 = 156, z0 = 110, z1 = 170, depth = 20, kind = "climb", fixedDepth = true },
+			{ x0 = 20, x1 = 170, z0 = 110, z1 = 170, depth = 20, kind = "climb", fixedDepth = true },
 		},
 		seesaws = {},
 		loot = loot,

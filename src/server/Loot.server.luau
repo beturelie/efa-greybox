@@ -64,6 +64,13 @@ local function syncInventory(plr: Player)
 	plr:SetAttribute("Inventory", HttpService:JSONEncode(inventories[plr] or {}))
 end
 
+local curQuota = Config.QuotaOf(1) -- 这一班的额度（档位颜色按它算）
+local function itemValue(def: any, forShift: number): number
+	local q = Config.QuotaOf(forShift)
+	local v = def.value * (q / R.Quota) ^ R.ValueGrowth * (0.8 + math.random() * 0.4)
+	return math.max(1, math.floor(math.min(v, q * R.MaxItemFrac) + 0.5))
+end
+
 local function spawnLoot(def: any, value: number, pos: Vector3)
 	local part = Instance.new("Part")
 	part.Name = "Loot"
@@ -81,7 +88,7 @@ local function spawnLoot(def: any, value: number, pos: Vector3)
 	part:SetAttribute("Value", value)
 
 	-- 4 档：描边颜色区分，档越高特效越多（低：白描边；中：绿描边；高：蓝描边 + 一点微光；超高：金描边 + 少量闪光粒子 + 慢慢转）
-	local tierIdx = Config.TierOf(value)
+	local tierIdx = Config.TierOf(value, curQuota)
 	local tier = Config.Tiers[tierIdx]
 	part:SetAttribute("Tier", tierIdx)
 	local box = Instance.new("SelectionBox")
@@ -153,7 +160,7 @@ local function shuffle<T>(t: { T })
 	end
 end
 
-local function fillArea(points: { any }, forShift: number)
+local function fillArea(points: { any }, forShift: number, depth: number?)
 	local list = table.clone(points)
 	shuffle(list)
 	-- 每个房间：刷新点里随机挑一半到全部
@@ -163,7 +170,7 @@ local function fillArea(points: { any }, forShift: number)
 	for _, it in Config.Items do
 		if (it.minShift or 1) <= forShift then
 			table.insert(any, it)
-			if it.value >= R.HighValueMin then
+			if it.value >= 60 then
 				table.insert(high, it)
 			end
 		end
@@ -176,9 +183,14 @@ local function fillArea(points: { any }, forShift: number)
 		local pool = pt.high and high or any
 		local def = pool[math.random(1, #pool)]
 		-- 同一种东西价值上下浮动 20%
-		local value = math.floor(def.value * (0.8 + math.random() * 0.4) * (1 + R.ValuePerShift * (forShift - 1)) + 0.5)
+		local q = Config.QuotaOf(forShift)
+		local value = itemValue(def, forShift)
 		if pt.high then
-			value = math.max(value, R.HighValueMin)
+			value = math.max(value, math.floor(q * R.HighPointFrac))
+		end
+		-- 超高价值的不放在起点附近（离起点不到 2 个积木块的，最多到「高价值」）
+		if (depth or 99) < R.TopTierMinDepth then
+			value = math.min(value, math.floor(q * Config.Tiers[4].min) - 1)
 		end
 		spawnLoot(def, value, pt.pos)
 	end
@@ -284,8 +296,9 @@ local function activate(result: Dungeon.Result, newShift: number, reason: string
 		spawn.CFrame = CFrame.new(result.spawn + Vector3.new(0, 0.1, 0))
 	end
 	lootFolder:ClearAllChildren()
+	curQuota = Config.QuotaOf(shift)
 	for _, room in result.rooms do
-		fillArea(room.loot, shift)
+		fillArea(room.loot, shift, room.depth)
 	end
 	-- 第 5 班起：随机挑几个物资换成背包（不放在起点）
 	if shift >= Config.BackpackFromShift then
@@ -477,17 +490,11 @@ end
 
 local function pickTierItem(): (any, number)
 	local ti = math.random(1, #Config.Tiers)
-	local lo = Config.Tiers[ti].min
-	local hi = Config.Tiers[ti + 1] and (Config.Tiers[ti + 1].min - 1) or 260
-	local pool = {}
-	for _, it in Config.Items do
-		if it.value >= lo and it.value <= hi then
-			table.insert(pool, it)
-		end
-	end
-	local def = #pool > 0 and pool[math.random(1, #pool)] or Config.Items[1]
-	local value = math.clamp(math.floor(def.value * (0.8 + math.random() * 0.4) + 0.5), lo, hi)
-	return def, value
+	local q = curQuota
+	local lo = math.floor(Config.Tiers[ti].min * q) + 1
+	local hi = Config.Tiers[ti + 1] and math.floor(Config.Tiers[ti + 1].min * q) - 1 or math.floor(q * R.MaxItemFrac)
+	local def = Config.Items[math.random(1, #Config.Items)]
+	return def, math.random(lo, math.max(lo, hi))
 end
 
 -- 交付机关结束（成功或失败）：刷出来的东西全部消失，背包里的也收走
@@ -522,6 +529,64 @@ local function publishExits()
 	roundInfo:SetAttribute("Exits", HttpService:JSONEncode(list))
 end
 
+-- 机关解开后，这个积木块里的紫雾慢慢往下沉、变淡，最后消失（不再掉血）
+local function clearFog(m: Model)
+	local layers, vols, smokes = {}, {}, {}
+	for _, d in m:GetDescendants() do
+		if d:IsA("BasePart") and d.Name == "FogLayer" then
+			table.insert(layers, { p = d, cf = d.CFrame })
+		elseif d:IsA("BasePart") and d:GetAttribute("FogVolume") then
+			table.insert(vols, { p = d, cf = d.CFrame, size = d.Size })
+		elseif d:IsA("ParticleEmitter") and d.Name == "FogSmoke" then
+			table.insert(smokes, { e = d, rate = d.Rate, part = d.Parent :: BasePart, cf = (d.Parent :: BasePart).CFrame })
+		end
+	end
+	local DUR = 8
+	task.spawn(function()
+		local t0 = os.clock()
+		while true do
+			local k = math.min(1, (os.clock() - t0) / DUR)
+			for _, l in layers do
+				if l.p.Parent then
+					local depth = 6 + 18 * k
+					l.p.CFrame = l.cf - Vector3.new(0, depth * k, 0)
+					l.p.Transparency = 1 - Config.Fog.Density * (1 - k)
+				end
+			end
+			for _, v in vols do
+				if v.p.Parent then
+					-- 雾的上沿跟着往下沉
+					local h = math.max(0.2, v.size.Y * (1 - k))
+					v.p.Size = Vector3.new(v.size.X, h, v.size.Z)
+					v.p.CFrame = v.cf - Vector3.new(0, (v.size.Y - h) / 2, 0)
+				end
+			end
+			for _, sm in smokes do
+				if sm.e.Parent then
+					sm.e.Rate = sm.rate * (1 - k)
+					sm.part.CFrame = sm.cf - Vector3.new(0, 20 * k, 0)
+				end
+			end
+			if k >= 1 then
+				break
+			end
+			task.wait(0.05)
+		end
+		for _, l in layers do
+			l.p:Destroy()
+		end
+		for _, v in vols do
+			v.p:Destroy()
+		end
+		task.wait(6)
+		for _, sm in smokes do
+			if sm.part.Parent then
+				sm.part:Destroy()
+			end
+		end
+	end)
+end
+
 local function unlock(st: ExitState, plr: Player?)
 	if st.unlocked then
 		return
@@ -537,6 +602,7 @@ local function unlock(st: ExitState, plr: Player?)
 			setCollide(gate, false)
 		end)
 	end
+	clearFog(m)
 	table.insert(exitDeposits, { lo = st.info.depositLo, hi = st.info.depositHi })
 	table.insert(healList, st.info.heal)
 	publishExits()
@@ -607,8 +673,7 @@ local function startChallenge(st: ExitState, plr: Player)
 					def = pool[math.random(1, #pool)]
 				until def ~= target or #pool == 1
 			end
-			local value = math.floor(def.value * (0.8 + math.random() * 0.4) + 0.5)
-			local part = spawnLoot(def, value, spots[i])
+			local part = spawnLoot(def, itemValue(def, shift), spots[i])
 			part:SetAttribute("Challenge", st.info.id)
 		end
 		feedbackRemote:FireClient(plr, "challengeStart", string.format("找到 %d 件「%s」交到交付台！", st.need, target.name))
@@ -773,8 +838,8 @@ pickupRemote.OnServerEvent:Connect(function(plr, part)
 		return
 	end
 	local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not root or (root.Position - part.Position).Magnitude > R.PickupRange + 6 then
-		return
+	if not root or (root.Position - part.Position).Magnitude > R.PickupRange + 6 or math.abs(root.Position.Y - part.Position.Y) > 7 then
+		return -- 高处平台上的东西必须真的上去才能拿
 	end
 	local inv = inventories[plr]
 	if not inv or #inv >= carryLimit(plr) then

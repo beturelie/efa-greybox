@@ -1272,7 +1272,7 @@ end
 
 export type Result = {
 	folder: Folder,
-	rooms: { { id: string, name: string, highValue: boolean, loot: { { pos: Vector3, high: boolean } } } },
+	rooms: { { id: string, name: string, highValue: boolean, loot: { { pos: Vector3, high: boolean } }, depth: number } },
 	spawn: Vector3,
 	depositLo: Vector3,
 	depositHi: Vector3,
@@ -1342,7 +1342,7 @@ function Dungeon.build(shift: number, floorY: number): Result
 		for _, l in p.room.loot do
 			table.insert(loot, { pos = toWorld(p, l.pos), high = l.high })
 		end
-		table.insert(rooms, { id = p.room.id, name = p.room.name, highValue = p.room.highValue, loot = loot })
+		table.insert(rooms, { id = p.room.id, name = p.room.name, highValue = p.room.highValue, loot = loot, depth = p.depth })
 		local linkNames = {}
 		for cid, link in p.links do
 			table.insert(linkNames, cid .. "→" .. link.other.index .. "." .. link.other.room.name)

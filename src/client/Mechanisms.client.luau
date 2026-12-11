@@ -26,7 +26,8 @@ type Mem = { model: Model, parts: { BasePart }, colors: { Color3 } }
 local mems: { Mem } = {}
 local seen: { [Instance]: boolean } = {}
 -- v9 新机制
-type Wind = { model: Model, zone: BasePart, vec: Vector3 }
+type WindLine = { part: BasePart, a0: Attachment, a1: Attachment, t: number, life: number, start: Vector3, phase: number }
+type Wind = { model: Model, zone: BasePart, vec: Vector3, hover: number, lines: { WindLine } }
 local winds: { Wind } = {}
 type Beat = { model: Model, parts: { BasePart }, colors: { Color3 }, group: number, groups: number, period: number, solid: boolean? }
 local beats: { Beat } = {}
@@ -93,7 +94,13 @@ local function scan()
 				seen[m] = true
 				local zone = m:FindFirstChildWhichIsA("BasePart")
 				if zone then
-					table.insert(winds, { model = m, zone = zone, vec = Vector3.new(m:GetAttribute("WindX") :: number, m:GetAttribute("WindY") :: number, m:GetAttribute("WindZ") :: number) })
+					table.insert(winds, {
+						model = m,
+						zone = zone,
+						vec = Vector3.new(m:GetAttribute("WindX") :: number, m:GetAttribute("WindY") :: number, m:GetAttribute("WindZ") :: number),
+						hover = (m:GetAttribute("Hover") :: number?) or 0,
+						lines = {},
+					})
 				end
 			elseif typeof(m:GetAttribute("BeatGroup")) == "number" then
 				seen[m] = true
@@ -171,6 +178,7 @@ end
 
 local spinStart = os.clock()
 local lastWindT: number? = nil
+local lastBeatIdx, lastBeatSlot = -1, 0
 RunService.RenderStepped:Connect(function()
 	local now = os.clock()
 	if now - lastScan > 1 then
@@ -271,30 +279,127 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 
-	-- 风：只在空中推人（站在平台上不会被吹下去）。侧风直接挪位置；上升气流把往上的速度顶到 WindY
+	-- 风：只在空中推人（站在平台上不会被吹下去）。侧风直接挪位置；
+	-- 上升气流把往上的速度顶到 WindY，到了顶上 Hover 格就悬停（速度压到接近 0），人能在空中慢慢挪出去
+	local dtw = math.min(now - (lastWindT or now), 0.05)
+	lastWindT = now
 	if hrp and hum then
 		local inAir = hum.FloorMaterial == Enum.Material.Air
-		local dt = math.min(now - (lastWindT or now), 0.05)
-		lastWindT = now
 		for _, w in winds do
 			local l = w.zone.CFrame:PointToObjectSpace(hrp.Position)
 			local h = w.zone.Size / 2
 			if math.abs(l.X) <= h.X and math.abs(l.Y) <= h.Y and math.abs(l.Z) <= h.Z then
 				if w.vec.Y > 0 then
 					local v = hrp.AssemblyLinearVelocity
-					if v.Y < w.vec.Y then
-						hrp.AssemblyLinearVelocity = Vector3.new(v.X, math.min(w.vec.Y, v.Y + 90 * dt), v.Z)
+					local top = w.zone.Position.Y + w.zone.Size.Y / 2
+					local want = w.vec.Y
+					if w.hover > 0 and hrp.Position.Y > top - w.hover then
+						-- 悬停带：越往上越慢，最上面略微往下，人会停在这一带上下浮动
+						local k = (hrp.Position.Y - (top - w.hover)) / w.hover
+						want = w.vec.Y * (1 - k) * 0.25 - 2 * k
 					end
+					local nv = v.Y < want and math.min(want, v.Y + 120 * dtw) or math.max(want, v.Y - 160 * dtw)
+					hrp.AssemblyLinearVelocity = Vector3.new(v.X, nv, v.Z)
 					if not inAir then
 						hum:ChangeState(Enum.HumanoidStateType.Freefall)
 					end
 				elseif inAir then
-					hrp.CFrame += Vector3.new(w.vec.X, 0, w.vec.Z) * dt
+					hrp.CFrame += Vector3.new(w.vec.X, 0, w.vec.Z) * dtw
 				end
 			end
 		end
 	end
+	-- 风的样子：一条条白色的细线顺着风飘（做法参考 boatbomber 的 WindLines：两个附件 + Trail，沿风向移动并轻轻摆动）
+	local cam = workspace.CurrentCamera
+	for _, w in winds do
+		local near = cam and (w.zone.Position - cam.CFrame.Position).Magnitude < 260
+		local want = near and math.clamp(math.floor(w.zone.Size.X * w.zone.Size.Z / 60), 10, 40) or 0
+		while #w.lines < want do
+			local p = Instance.new("Part")
+			p.Name = "WindLine"
+			p.Anchored = true
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.Transparency = 1
+			p.Size = Vector3.new(0.1, 0.1, 0.1)
+			local a0 = Instance.new("Attachment")
+			a0.Position = Vector3.new(0, 0.12, 0)
+			a0.Parent = p
+			local a1 = Instance.new("Attachment")
+			a1.Position = Vector3.new(0, -0.12, 0)
+			a1.Parent = p
+			local tr = Instance.new("Trail")
+			tr.Attachment0 = a0
+			tr.Attachment1 = a1
+			tr.Lifetime = 0.5
+			tr.FaceCamera = true
+			tr.LightEmission = 1
+			tr.LightInfluence = 0
+			tr.Color = ColorSequence.new(Color3.fromRGB(235, 245, 255))
+			tr.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 1) })
+			tr.WidthScale = NumberSequence.new(1, 0.2)
+			tr.Parent = p
+			p.Parent = w.model
+			table.insert(w.lines, { part = p, a0 = a0, a1 = a1, t = math.huge, life = 0, start = Vector3.zero, phase = 0 })
+		end
+		while #w.lines > want do
+			local ln = table.remove(w.lines) :: WindLine
+			ln.part:Destroy()
+		end
+		local dir = w.vec.Magnitude > 0 and w.vec.Unit or Vector3.yAxis
+		local speed = math.max(w.vec.Magnitude, 8) * 1.6
+		local h = w.zone.Size / 2
+		for _, ln in w.lines do
+			ln.t += dtw
+			if ln.t > ln.life then
+				-- 重新从风的上游随机一个点出发
+				local r = Vector3.new(math.random() * 2 - 1, math.random() * 2 - 1, math.random() * 2 - 1)
+				local localStart = Vector3.new(r.X * h.X, r.Y * h.Y, r.Z * h.Z)
+				-- 往上游挪：沿局部「上」（风向）放到下半段
+				localStart = Vector3.new(localStart.X, -h.Y + math.random() * h.Y, localStart.Z)
+				ln.start = w.zone.CFrame:PointToWorldSpace(localStart)
+				ln.life = math.random() * 1.2 + 0.8
+				ln.t = 0
+				ln.phase = math.random() * 6.28
+				local tr = ln.part:FindFirstChildOfClass("Trail")
+				if tr then
+					tr.Enabled = false
+					ln.part.CFrame = CFrame.new(ln.start)
+					tr.Enabled = true
+				end
+			end
+			local side = dir:Cross(math.abs(dir.Y) > 0.9 and Vector3.xAxis or Vector3.yAxis).Unit
+			local wob = math.sin(ln.t * 5 + ln.phase) * 0.8
+			ln.part.CFrame = CFrame.new(ln.start + dir * speed * ln.t + side * wob)
+		end
+	end
 
+	-- 节拍平台的声音：附近有节拍平台时，换组前 0.6 / 0.4 / 0.2 秒「嗒 嗒 嗒」，换组那一下「咚」
+	if hrp and #beats > 0 then
+		local nearest = math.huge
+		local bp = beats[1]
+		for _, b in beats do
+			local d = (b.parts[1].Position - hrp.Position).Magnitude
+			if d < nearest then
+				nearest, bp = d, b
+			end
+		end
+		if nearest < 90 then
+			local ph = t % bp.period
+			local left = bp.period - ph
+			local slot = left < 0.2 and 3 or (left < 0.4 and 2 or (left < 0.6 and 1 or 0))
+			local beatIdx = math.floor(t / bp.period)
+			if beatIdx ~= lastBeatIdx then
+				lastBeatIdx = beatIdx
+				lastBeatSlot = 0
+				Sfx.beatSwitch()
+			elseif slot > lastBeatSlot then
+				lastBeatSlot = slot
+				Sfx.beatTick(slot)
+			end
+		end
+	end
 	-- 节拍平台：几组轮流出现（用服务器时间，大家看到的一样）；消失前 0.4 秒闪
 	for _, b in beats do
 		local cycle = b.period * b.groups

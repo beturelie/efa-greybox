@@ -234,7 +234,7 @@ local function refreshSlots()
 				s.value.TextColor3 = bt and bt.color or Color3.new(1, 1, 1)
 			else
 				s.value.Text = tostring(it.value)
-				s.value.TextColor3 = Config.Tiers[Config.TierOf(it.value)].color
+				s.value.TextColor3 = Config.Tiers[Config.TierOf(it.value, roundInfo:GetAttribute("Quota") :: number?)].color
 			end
 		else
 			s.name.Text = ""
@@ -294,7 +294,7 @@ local function findTarget(): BasePart?
 	for _, p in candidates do
 		if p:IsA("BasePart") and not p:GetAttribute("LocalTaken") then
 			local dist = (p.Position - root.Position).Magnitude
-			if dist <= R.PickupRange then
+			if dist <= R.PickupRange and math.abs(p.Position.Y - root.Position.Y) <= 6 then
 				local dir = (p.Position - cam.CFrame.Position).Unit
 				local dot = dir:Dot(cam.CFrame.LookVector)
 				-- 大致朝着就算（跑动中按 E 不用对得很准）；身边 6 格内的不看朝向
@@ -434,7 +434,7 @@ feedbackRemote.OnClientEvent:Connect(function(kind: string, name: string?, value
 	elseif kind == "reward" then
 		Sfx.coin()
 		task.delay(1.2, function()
-			local tier = Config.Tiers[Config.TierOf(value or 0)]
+			local tier = Config.Tiers[Config.TierOf(value or 0, roundInfo:GetAttribute("Quota") :: number?)]
 			showToast(string.format("奖励：%s（%d）在奖励台上，只有你能拿　金币 +%d", name or "", value or 0, extra or 0), tier.color)
 		end)
 	elseif kind == "challengeStart" then
@@ -457,7 +457,7 @@ feedbackRemote.OnClientEvent:Connect(function(kind: string, name: string?, value
 		Sfx.denied()
 		showToast("这是别人解开机关拿到的奖励", Color3.fromRGB(255, 160, 120))
 	elseif kind == "pickup" then
-		local ti = Config.TierOf(value or 0)
+		local ti = Config.TierOf(value or 0, roundInfo:GetAttribute("Quota") :: number?)
 		local tier = Config.Tiers[ti]
 		if (value or 0) <= 0 then
 			showToast(string.format("拾取 %s（选中它，长按 E 穿上）", name or ""), Color3.new(1, 1, 1))
